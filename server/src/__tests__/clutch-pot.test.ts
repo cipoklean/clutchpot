@@ -15,6 +15,7 @@ import {
   toHexU128,
 } from "../fiber/types.js";
 import { SIMULATED_BASE_FEE_SHANNONS } from "../fiber/simulator.js";
+import { evaluateCodeSubmission, selectPuzzle } from "../challenge/codeSprint.js";
 
 interface TestServer {
   runtime: ClutchPotRuntime;
@@ -734,6 +735,28 @@ describe("Clutch Pot Backend — Fiber v0.10.1 Hold Invoice & Challenge Engine",
     expect(good.data.evaluation.passedCount).toBe(6);
     expect(good.data.challenge.status).toBe("won");
     expect(good.data.challenge.pledges[0].status).toBe("paid");
+  });
+
+  it("7c. code-sprint sandbox blocks host-process access (process, require, Function) and fails safely", async () => {
+    const puzzle = selectPuzzle("sandbox-security", "balanced-brackets");
+    const attempts = [
+      `function solve(s) { return typeof process !== "undefined" && process.version ? process.version : "no-process"; }`,
+      `function solve(s) { return typeof require === "function" ? require("node:fs").readdirSync("/") : "no-require"; }`,
+      `function solve(s) { return Function("return process.version")(); }`,
+      `function solve(s) { const g = globalThis; return g.process ? "escaped" : "contained"; }`,
+    ];
+    for (const code of attempts) {
+      const res = evaluateCodeSubmission(puzzle, code);
+      expect(res.passed).toBe(false);
+      // Nothing malicious may pass a case: every case is failed or skipped.
+      expect(res.caseResults.every((c) => c.passed === false)).toBe(true);
+    }
+    // Infamous vm escape hatch via constructor also stays contained.
+    const escape = evaluateCodeSubmission(
+      puzzle,
+      `function solve(s) { return this.constructor.constructor("return process.version")(); }`
+    );
+    expect(escape.passed).toBe(false);
   });
 
   it("7b. stream-quorum 2-of-3 Moderator Quorum (dedupes modName, resolves on 2 agreeing votes)", async () => {

@@ -4,7 +4,7 @@ import { overlayUrl } from '../lib/api';
 export default function ObsEmbed({ challengeId }: { challengeId: string }) {
   const [copied, setCopied] = useState(false);
   const url = overlayUrl(challengeId);
-  const previewUrl = `${url}?preview=1`;
+  const previewUrl = `${url}${url.includes('?') ? '&' : '?'}preview=1`;
 
   async function copy() {
     try {

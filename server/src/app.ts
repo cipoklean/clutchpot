@@ -52,7 +52,13 @@ export function createClutchPotApp(options: CreateAppOptions = {}): ClutchPotRun
 
   const app = express();
   app.disable("x-powered-by");
-  app.use(cors());
+  const corsOriginEnv = (process.env.CORS_ORIGIN ?? "").trim();
+  if (corsOriginEnv) {
+    const allowedOrigins = corsOriginEnv.split(",").map((o) => o.trim()).filter(Boolean);
+    app.use(cors({ origin: allowedOrigins }));
+  } else {
+    app.use(cors());
+  }
   app.use(express.json({ limit: "256kb" }));
 
   // Mount API routes

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import {
-  api, normalizeChallenge, normalizePledge,
+  api, apiUrl, normalizeChallenge, normalizePledge,
   type Challenge, type FiberInspector, type ArenaTarget, type Pledge,
 } from './api';
 
@@ -36,7 +36,7 @@ export function useChallengeStream(id: string | undefined) {
       .then(c => { if (!dead) setState(s => ({ ...s, challenge: c })); })
       .catch(() => {});
 
-    const es = new EventSource(`/api/challenges/${id}/events`);
+    const es = new EventSource(apiUrl(`/api/challenges/${id}/events`));
     esRef.current = es;
 
     const on = (raw: MessageEvent) => {

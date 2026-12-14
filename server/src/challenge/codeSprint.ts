@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
-import vm from "node:vm";
-import { isDeepStrictEqual } from "node:util";
+import { execFileSync } from "node:child_process";
 
 export const CODE_SPRINT_DEFAULTS = {
   durationSec: 90,
@@ -136,113 +135,126 @@ export function toPublicPuzzle(puzzle: CodeSprintPuzzle): PublicCodeSprintPuzzle
 
 const MAX_CODE_CHARS = 16_000;
 const VM_TIMEOUT_MS = 500;
+const CHILD_TIMEOUT_MS = 2500;
+const CHILD_MAX_BUFFER = 256 * 1024;
+
+// Runs inside a locked-down `node --permission` child (no fs/net/env). The
+// submission + test cases arrive base64-encoded on argv[1] so no file reads
+// are needed at all. Prints the serialized CodeEvaluationResult to stdout.
+const SANDBOX_CHILD_SCRIPT = `
+const vm = require("node:vm");
+const { isDeepStrictEqual } = require("node:util");
+const VM_TIMEOUT_MS = ${VM_TIMEOUT_MS};
+const payload = JSON.parse(Buffer.from(process.argv[1], "base64").toString("utf8"));
+const code = payload.code;
+const cases = payload.cases;
+
+const result = {
+  passed: false,
+  passedCount: 0,
+  totalCount: cases.length,
+  error: null,
+  caseResults: [],
+};
+
+try {
+  const context = vm.createContext(Object.create(null), {
+    name: "clutch-pot-code-sprint",
+    codeGeneration: { strings: false, wasm: false },
+  });
+  const wrapped = '"use strict";\\n' + code +
+    '\\n;if (typeof solve !== "function") { throw new Error("Expected a function named solve(...)"); }\\nglobalThis.__solve = solve;';
+  new vm.Script(wrapped, { filename: "submission.js" }).runInContext(context, { timeout: VM_TIMEOUT_MS });
+
+  let timedOut = false;
+  for (const tc of cases) {
+    const label = tc.hidden ? "Hidden test (" + tc.label + ")" : tc.label;
+    if (timedOut) {
+      result.caseResults.push({ label, hidden: tc.hidden, passed: false, error: "Skipped after previous execution timeout (500ms cap)" });
+      continue;
+    }
+    try {
+      const argsJson = JSON.stringify(tc.args);
+      const invokeScript = new vm.Script(
+        "JSON.stringify((() => { const __args = JSON.parse(" + JSON.stringify(argsJson) +
+          "); const __res = globalThis.__solve(...__args); return __res === undefined ? null : __res; })())",
+        { filename: "case.js" }
+      );
+      const rawOut = invokeScript.runInContext(context, { timeout: VM_TIMEOUT_MS });
+      const actual = rawOut === undefined ? undefined : JSON.parse(rawOut);
+      const ok = isDeepStrictEqual(actual, tc.expected);
+      if (ok) result.passedCount++;
+      result.caseResults.push({
+        label, hidden: tc.hidden, passed: ok,
+        ...(tc.hidden ? {} : { actual, expected: tc.expected }),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes("timed out")) timedOut = true;
+      result.caseResults.push({ label, hidden: tc.hidden, passed: false, error: msg });
+    }
+  }
+  result.passed = result.passedCount === cases.length;
+} catch (err) {
+  result.error = err instanceof Error ? err.message : String(err);
+}
+process.stdout.write(JSON.stringify(result));
+`;
 
 export function evaluateCodeSubmission(
   puzzle: CodeSprintPuzzle,
   code: string
 ): CodeEvaluationResult {
   const started = performance.now();
-
-  if (typeof code !== "string" || code.trim().length === 0) {
-    return {
-      passed: false,
-      passedCount: 0,
-      totalCount: puzzle.cases.length,
-      runtimeMs: 1,
-      error: "Code submission must be a non-empty string",
-      caseResults: [],
-    };
-  }
-
-  if (code.length > MAX_CODE_CHARS) {
-    return {
-      passed: false,
-      passedCount: 0,
-      totalCount: puzzle.cases.length,
-      runtimeMs: 1,
-      error: `Code submission exceeds maximum ${MAX_CODE_CHARS} characters`,
-      caseResults: [],
-    };
-  }
-
-  // Build isolated null-prototype VM context with string codeGeneration disabled
-  const sandbox = Object.create(null) as Record<string, unknown>;
-  const context = vm.createContext(sandbox, {
-    name: "clutch-pot-code-sprint",
-    codeGeneration: {
-      strings: false,
-      wasm: false,
-    },
+  const fail = (error: string): CodeEvaluationResult => ({
+    passed: false,
+    passedCount: 0,
+    totalCount: puzzle.cases.length,
+    runtimeMs: Math.max(1, Math.round(performance.now() - started)),
+    error,
+    caseResults: [],
   });
 
-  try {
-    const wrapped = `"use strict";\n${code}\n;if (typeof solve !== "function") { throw new Error("Expected a function named solve(...)"); }\nglobalThis.__solve = solve;`;
-    const script = new vm.Script(wrapped, { filename: "submission.js" });
-    script.runInContext(context, { timeout: VM_TIMEOUT_MS });
-  } catch (err) {
-    return {
-      passed: false,
-      passedCount: 0,
-      totalCount: puzzle.cases.length,
-      runtimeMs: Math.max(1, Math.round(performance.now() - started)),
-      error: err instanceof Error ? err.message : String(err),
-      caseResults: [],
-    };
+  if (typeof code !== "string" || code.trim().length === 0) {
+    return { ...fail("Code submission must be a non-empty string"), runtimeMs: 1 };
+  }
+  if (code.length > MAX_CODE_CHARS) {
+    return { ...fail(`Code submission exceeds maximum ${MAX_CODE_CHARS} characters`), runtimeMs: 1 };
   }
 
-  const caseResults: CodeEvaluationResult["caseResults"] = [];
-  let passedCount = 0;
-  let timedOut = false;
+  const payload = Buffer.from(
+    JSON.stringify({ code, cases: puzzle.cases }),
+    "utf8"
+  ).toString("base64");
 
-  for (const tc of puzzle.cases) {
-    if (timedOut) {
-      caseResults.push({
-        label: tc.hidden ? `Hidden test (${tc.label})` : tc.label,
-        hidden: tc.hidden,
-        passed: false,
-        error: "Skipped after previous execution timeout (500ms cap)",
-      });
-      continue;
-    }
+  let out: string;
+  try {
+    out = execFileSync(
+      process.execPath,
+      ["--permission", "--input-type=commonjs", "-e", SANDBOX_CHILD_SCRIPT, payload],
+      { env: {}, timeout: CHILD_TIMEOUT_MS, maxBuffer: CHILD_MAX_BUFFER, encoding: "utf8" }
+    );
+  } catch (err) {
+    const msg = err instanceof Error && err.message ? err.message : String(err);
+    const friendly = /timed? ?out|ETIMEDOUT|SIGTERM|maxBuffer/i.test(msg)
+      ? `Sandboxed evaluation exceeded the ${CHILD_TIMEOUT_MS}ms limit`
+      : "Sandboxed evaluation failed";
+    return fail(friendly);
+  }
 
-    try {
-      // Pass fresh JSON-cloned args into VM context so user code can't mutate host test objects
-      const argsJson = JSON.stringify(tc.args);
-      const invokeScript = new vm.Script(
-        `JSON.stringify((() => { const __args = JSON.parse(${JSON.stringify(argsJson)}); const __res = globalThis.__solve(...__args); return __res === undefined ? null : __res; })())`,
-        { filename: "case.js" }
-      );
-      const rawOut = invokeScript.runInContext(context, { timeout: VM_TIMEOUT_MS }) as string;
-      const actual = rawOut === undefined ? undefined : (JSON.parse(rawOut) as unknown);
-      const ok = isDeepStrictEqual(actual, tc.expected);
-      if (ok) passedCount++;
-
-      caseResults.push({
-        label: tc.hidden ? `Hidden test (${tc.label})` : tc.label,
-        hidden: tc.hidden,
-        passed: ok,
-        ...(tc.hidden ? {} : { actual, expected: tc.expected }),
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.toLowerCase().includes("timed out")) {
-        timedOut = true;
-      }
-      caseResults.push({
-        label: tc.hidden ? `Hidden test (${tc.label})` : tc.label,
-        hidden: tc.hidden,
-        passed: false,
-        error: msg,
-      });
-    }
+  let evalResult: CodeEvaluationResult;
+  try {
+    evalResult = JSON.parse(out.trim()) as CodeEvaluationResult;
+  } catch {
+    return fail("Sandboxed evaluation returned unreadable output");
   }
 
   return {
-    passed: passedCount === puzzle.cases.length,
-    passedCount,
+    passed: Boolean(evalResult.passed),
+    passedCount: Number(evalResult.passedCount ?? 0),
     totalCount: puzzle.cases.length,
     runtimeMs: Math.max(1, Math.round(performance.now() - started)),
-    error: null,
-    caseResults,
+    error: evalResult.error ?? null,
+    caseResults: Array.isArray(evalResult.caseResults) ? evalResult.caseResults : [],
   };
 }

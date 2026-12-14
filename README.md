@@ -289,6 +289,16 @@ pnpm run start
 | `CREATOR_FNN_TOKEN` | unset | Optional Bearer auth token for Creator RPC |
 | `VIEWER_FNN_TOKEN` | unset | Optional Bearer auth token for Viewer RPC |
 | `FIBER_SECRET_KEY_PASSWORD` | `clutch-pot-testnet` | Password passed to `fnn` scripts when encrypting local Testnet keys |
+| `CORS_ORIGIN` | unset (`*` allowed) | Optional comma-separated origin allowlist for API CORS; unset keeps permissive CORS for Vercel production/preview and local dev |
+
+### Deploying `web/` on Vercel (with VM Backend)
+
+`web/` is a standard Vite SPA and deploys to Vercel without any server-side changes:
+
+- **Root Directory:** `web` — `web/vercel.json` already rewrites `/app` and `/app/*` to `/app.html` so deep links resolve.
+- **Build Command:** `pnpm run build` · **Output Directory:** `dist`
+- Set the `VITE_API_BASE` Environment Variable to the public HTTPS URL of a running `server/` instance (no trailing slash, e.g. `https://<your-api-host>`). Leave it unset only when the API is served from the same origin.
+- The landing page (`index.html`) and the app (`app.html`) are both static; all API + SSE traffic goes to `VITE_API_BASE` via CORS-enabled endpoints (optionally restrict origins server-side with `CORS_ORIGIN`).
 
 ---
 

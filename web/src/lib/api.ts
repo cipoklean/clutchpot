@@ -1,5 +1,12 @@
 // Clutch Pot backend contract (Express + SSE + SQLite on :8787).
 
+// Optional absolute API origin (e.g. a deployed HTTPS backend on Vercel).
+// Empty string keeps requests relative so the Express server serves the SPA + /api on one origin.
+export const API_BASE = (import.meta.env.VITE_API_BASE ?? '').trim().replace(/\/+$/, '');
+export function apiUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
+
 export type ChallengeMode = 'aim-rush' | 'code-sprint' | 'stream-quorum';
 export type ChallengeStatus =
   | 'draft' | 'open' | 'countdown' | 'live' | 'verifying'
@@ -367,7 +374,7 @@ export function receiptToken(pledgeId: string): string | null {
 // ---------- http ----------
 
 async function req<T>(method: string, path: string, body?: unknown, opts?: { tolerateUnok?: boolean }): Promise<T> {
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     method,
     headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
