@@ -111,6 +111,7 @@ export interface HoldPledgeExecutionResult {
 
 export interface FinalizeHoldResult {
   alreadyFinal: boolean;
+  confirmed: boolean;
   invoiceStatus: FiberInvoiceStatus;
   paymentStatus: FiberPaymentStatus;
   settlementMs: number;
@@ -209,6 +210,11 @@ export class FiberEngine {
 
   getRecentRpcEvents(): FiberRpcEventLog[] {
     return [...this.recentRpcEvents];
+  }
+
+  private isPaymentNotFoundError(err: unknown): boolean {
+    const msg = err instanceof Error ? err.message : String(err);
+    return /not found/i.test(msg);
   }
 
   private recordRpcEvent(ev: Omit<FiberRpcEventLog, "id" | "timestamp">): void {
@@ -459,6 +465,18 @@ export class FiberEngine {
       viewerSummary.channels[0] ??
       null;
 
+    const viewerAvailableCkb = isLive
+      ? Math.max(
+          0,
+          Number((viewerSummary.localBalanceCkb - viewerSummary.offeredTlcCkb).toFixed(8))
+        )
+      : viewerSummary.localBalanceCkb;
+    const viewerPendingHoldCkb = viewerSummary.offeredTlcCkb;
+    const creatorBalanceCkb = creatorSummary.localBalanceCkb;
+    const totalFundingCkb = Number(
+      (viewerAvailableCkb + viewerPendingHoldCkb + creatorBalanceCkb + reserveCkb * 2).toFixed(4)
+    );
+
     return {
       mode: this.activeMode,
       requestedMode: this.requestedMode,
@@ -470,24 +488,11 @@ export class FiberEngine {
       channelSummary: {
         channelId: primaryChannel?.channel_id ?? null,
         state: primaryChannel?.state?.state_name ?? "NO_CHANNEL",
-        totalFundingCkb: isLive
-          ? Number(
-              (
-                viewerSummary.localBalanceCkb +
-                creatorSummary.localBalanceCkb +
-                reserveCkb * 2
-              ).toFixed(4)
-            )
-          : SIMULATED_TOTAL_FUNDING_CKB,
+        totalFundingCkb,
         v2ReservePerSideCkb: reserveCkb,
-        viewerAvailableCkb: isLive
-          ? Math.max(
-              0,
-              Number((viewerSummary.localBalanceCkb - viewerSummary.offeredTlcCkb).toFixed(8))
-            )
-          : viewerSummary.localBalanceCkb,
-        viewerPendingHoldCkb: viewerSummary.offeredTlcCkb,
-        creatorBalanceCkb: creatorSummary.localBalanceCkb,
+        viewerAvailableCkb,
+        viewerPendingHoldCkb,
+        creatorBalanceCkb,
         estimatedBaseFeeCkb: isLive
           ? 0
           : shannonsToCkbNumber(SIMULATED_BASE_FEE_SHANNONS),
@@ -741,24 +746,35 @@ export class FiberEngine {
    */
   async settleHoldInvoice(
     paymentHash: HexString,
-    paymentPreimage: HexString
+    paymentPreimage: HexString,
+    targetMode?: FiberMode
   ): Promise<FinalizeHoldResult> {
     const started = performance.now();
-    const mode = this.activeMode;
+    // Pin settlement to the pledge's original transport — never silently fall
+    // back from live to simulator.
+    const mode = targetMode ?? this.activeMode;
 
     if (mode === "live-fiber-testnet") {
       const existing = await this.creatorRpc.getInvoice(paymentHash);
       if (existing.status === "Paid") {
-        return {
-          alreadyFinal: true,
-          invoiceStatus: "Paid",
-          paymentStatus: "Success",
-          settlementMs: Math.max(1, Math.round(performance.now() - started)),
-          mode,
-        };
+        const pay = await this.viewerRpc
+          .getPayment(paymentHash)
+          .catch(() => null);
+        if (pay?.status === "Success") {
+          return {
+            alreadyFinal: true,
+            confirmed: true,
+            invoiceStatus: "Paid",
+            paymentStatus: "Success",
+            settlementMs: Math.max(1, Math.round(performance.now() - started)),
+            mode,
+          };
+        }
+        // Invoice Paid but viewer payment still inflight — skip settleInvoice
+        // and fall into the polling loop to wait for viewer "Success".
+      } else {
+        await this.creatorRpc.settleInvoice(paymentHash, paymentPreimage);
       }
-
-      await this.creatorRpc.settleInvoice(paymentHash, paymentPreimage);
 
       // Confirm Paid on Creator & Success on Viewer
       let invoiceStatus: FiberInvoiceStatus = "Received";
@@ -772,14 +788,14 @@ export class FiberEngine {
         invoiceStatus = inv.status;
         if (pay) paymentStatus = pay.status;
         if (invoiceStatus === "Paid" && paymentStatus === "Success") break;
-        if (invoiceStatus === "Paid" && !pay) break;
         await new Promise((r) => setTimeout(r, 150));
       }
 
       return {
         alreadyFinal: false,
+        confirmed: invoiceStatus === "Paid" && paymentStatus === "Success",
         invoiceStatus,
-        paymentStatus: invoiceStatus === "Paid" ? "Success" : paymentStatus,
+        paymentStatus,
         settlementMs: Math.max(1, Math.round(performance.now() - started)),
         mode,
       };
@@ -788,10 +804,12 @@ export class FiberEngine {
     // Simulated mode
     const existing = await this.simulator.getInvoice(paymentHash);
     if (existing.status === "Paid") {
+      const pay = await this.simulator.getPayment(paymentHash).catch(() => null);
       return {
         alreadyFinal: true,
+        confirmed: pay?.status === "Success",
         invoiceStatus: "Paid",
-        paymentStatus: "Success",
+        paymentStatus: pay?.status ?? "Success",
         settlementMs: Math.max(1, Math.round(performance.now() - started)),
         mode,
       };
@@ -803,6 +821,7 @@ export class FiberEngine {
 
     return {
       alreadyFinal: false,
+      confirmed: inv.status === "Paid" && pay.status === "Success",
       invoiceStatus: inv.status,
       paymentStatus: pay.status,
       settlementMs: Math.max(1, Math.round(performance.now() - started)),
@@ -813,42 +832,73 @@ export class FiberEngine {
   /**
    * Idempotently cancels a Hold Invoice, rejecting the held TLC and restoring Viewer balance.
    */
-  async cancelHoldInvoice(paymentHash: HexString): Promise<FinalizeHoldResult> {
+  async cancelHoldInvoice(
+    paymentHash: HexString,
+    targetMode?: FiberMode
+  ): Promise<FinalizeHoldResult> {
     const started = performance.now();
-    const mode = this.activeMode;
+    const mode = targetMode ?? this.activeMode;
 
     if (mode === "live-fiber-testnet") {
       const existing = await this.creatorRpc.getInvoice(paymentHash);
       if (existing.status === "Cancelled") {
-        return {
-          alreadyFinal: true,
-          invoiceStatus: "Cancelled",
-          paymentStatus: "Failed",
-          settlementMs: Math.max(1, Math.round(performance.now() - started)),
-          mode,
-        };
+        let pay: { status: FiberPaymentStatus } | null = null;
+        let notFound = false;
+        try {
+          pay = await this.viewerRpc.getPayment(paymentHash);
+        } catch (err) {
+          // Only a genuine "not found" means no payment ever reached the viewer;
+          // a transport error must not be mistaken for it — fall into polling.
+          notFound = this.isPaymentNotFoundError(err);
+        }
+        if (notFound || pay?.status === "Failed") {
+          return {
+            alreadyFinal: true,
+            confirmed: true,
+            invoiceStatus: "Cancelled",
+            paymentStatus: pay?.status ?? "Failed",
+            settlementMs: Math.max(1, Math.round(performance.now() - started)),
+            mode,
+          };
+        }
+        // Invoice cancelled but viewer payment still inflight (or viewer RPC
+        // unreachable) — fall into the polling loop to wait for "Failed".
+      } else {
+        await this.creatorRpc.cancelInvoice(paymentHash);
       }
-
-      await this.creatorRpc.cancelInvoice(paymentHash);
 
       let invoiceStatus: FiberInvoiceStatus = "Cancelled";
       let paymentStatus: FiberPaymentStatus = "Inflight";
+      let paymentNotFound = false;
       const deadline = Date.now() + 8_000;
       while (Date.now() < deadline) {
-        const [inv, pay] = await Promise.all([
+        const [inv, payResult] = await Promise.all([
           this.creatorRpc.getInvoice(paymentHash),
-          this.viewerRpc.getPayment(paymentHash).catch(() => null),
+          this.viewerRpc
+            .getPayment(paymentHash)
+            .then((p) => ({ pay: p, notFound: false }))
+            .catch((err: unknown) => ({ pay: null, notFound: this.isPaymentNotFoundError(err) })),
         ]);
         invoiceStatus = inv.status;
-        if (pay) paymentStatus = pay.status;
-        if (invoiceStatus === "Cancelled" && (!pay || paymentStatus === "Failed")) break;
+        if (payResult.pay) {
+          paymentStatus = payResult.pay.status;
+          paymentNotFound = false;
+        } else if (payResult.notFound) {
+          paymentNotFound = true;
+        }
+        // A transport error leaves paymentNotFound/paymentStatus unchanged, so
+        // an unreachable viewer RPC never falsely confirms "released".
+        if (invoiceStatus === "Cancelled" && (paymentStatus === "Failed" || paymentNotFound)) break;
         await new Promise((r) => setTimeout(r, 150));
       }
 
       return {
         alreadyFinal: false,
+        confirmed:
+          invoiceStatus === "Cancelled" &&
+          (paymentStatus === "Failed" || paymentNotFound),
         invoiceStatus,
-        paymentStatus: "Failed",
+        paymentStatus,
         settlementMs: Math.max(1, Math.round(performance.now() - started)),
         mode,
       };
@@ -857,10 +907,12 @@ export class FiberEngine {
     // Simulated mode
     const existing = await this.simulator.getInvoice(paymentHash);
     if (existing.status === "Cancelled") {
+      const pay = await this.simulator.getPayment(paymentHash).catch(() => null);
       return {
         alreadyFinal: true,
+        confirmed: !pay || pay.status === "Failed",
         invoiceStatus: "Cancelled",
-        paymentStatus: "Failed",
+        paymentStatus: pay?.status ?? "Failed",
         settlementMs: Math.max(1, Math.round(performance.now() - started)),
         mode,
       };
@@ -872,6 +924,7 @@ export class FiberEngine {
 
     return {
       alreadyFinal: false,
+      confirmed: inv.status === "Cancelled" && (!pay || pay.status === "Failed"),
       invoiceStatus: inv.status,
       paymentStatus: pay?.status ?? "Failed",
       settlementMs: Math.max(1, Math.round(performance.now() - started)),
@@ -893,7 +946,6 @@ export class FiberEngine {
       createdAtMs?: number;
     }>
   ): void {
-    if (this.activeMode !== "simulated-fiber-protocol") return;
     for (const h of holds) {
       this.simulator.restoreHeldInvoice(h);
     }

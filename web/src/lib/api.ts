@@ -67,6 +67,7 @@ export interface Pledge {
   feeCkb?: number;
   settlementMs?: number | null;
   createdAt: number;
+  updatedAt?: number;
 }
 
 export interface ArenaTarget {
@@ -108,6 +109,11 @@ export interface PotSummary {
   paidCount: number;
   releasedCount: number;
   totalPledgeCount: number;
+  settlingCount?: number;
+  releasingCount?: number;
+  reconcilingCount?: number;
+  pendingCount?: number;
+  paymentState?: 'idle' | 'holding' | 'settling' | 'paid' | 'releasing' | 'released' | 'partial';
 }
 
 export interface Challenge {
@@ -189,7 +195,7 @@ type RawPledge = {
   amountCkb: number; feeCkb?: number; paymentHash?: string; invoiceString?: string;
   invoiceStatus?: string; paymentStatus?: string; status: string;
   customRecords?: Record<string, string>;
-  settlementMs?: number | null; createdAt: number;
+  settlementMs?: number | null; createdAt: number; updatedAt?: number;
 };
 
 type RawChallenge = {
@@ -239,6 +245,7 @@ export function normalizePledge(raw: RawPledge): Pledge {
     feeCkb: raw.feeCkb,
     settlementMs: raw.settlementMs ?? null,
     createdAt: raw.createdAt,
+    updatedAt: raw.updatedAt,
   };
 }
 
@@ -246,9 +253,29 @@ export function normalizeChallenge(raw: RawChallenge): Challenge {
   const pot = raw.pot;
   const st = raw.status;
   let potCkb: number;
-  if (st === 'won') potCkb = pot?.totalSettledCkb ?? pot?.totalHeldCkb ?? 0;
-  else if (st === 'failed' || st === 'cancelled') potCkb = pot?.totalReleasedCkb ?? pot?.totalHeldCkb ?? 0;
-  else potCkb = pot?.totalHeldCkb ?? 0;
+  if (st === 'won') {
+    // While settlement is still in-flight keep the held amount in the pot so it
+    // doesn't flash 0 CKB before invoices confirm.
+    const allPaid =
+      (pot?.eligibleCount ?? 0) > 0 &&
+      (pot?.paidCount ?? 0) >= (pot?.eligibleCount ?? 0) &&
+      (pot?.pendingCount ?? 0) === 0 &&
+      (pot?.reconcilingCount ?? 0) === 0;
+    potCkb = allPaid
+      ? (pot?.totalSettledCkb ?? 0)
+      : Number(((pot?.totalSettledCkb ?? 0) + (pot?.totalHeldCkb ?? 0)).toFixed(8));
+  } else if (st === 'failed' || st === 'cancelled') {
+    const allReleased =
+      (pot?.totalPledgeCount ?? 0) > 0 &&
+      (pot?.releasedCount ?? 0) >= (pot?.totalPledgeCount ?? 0) &&
+      (pot?.pendingCount ?? 0) === 0 &&
+      (pot?.reconcilingCount ?? 0) === 0;
+    potCkb = allReleased
+      ? (pot?.totalReleasedCkb ?? 0)
+      : Number(((pot?.totalReleasedCkb ?? 0) + (pot?.totalHeldCkb ?? 0)).toFixed(8));
+  } else {
+    potCkb = pot?.totalHeldCkb ?? 0;
+  }
   return {
     id: raw.id,
     creatorHandle: raw.creatorHandle,
@@ -277,6 +304,119 @@ export function normalizeChallenge(raw: RawChallenge): Challenge {
     puzzle: raw.puzzle ?? null,
     quorum: raw.quorum ?? null,
   };
+}
+
+// ---------- resolution display (challenge verdict vs payment completion) ----------
+
+export interface ResolutionDisplay {
+  bannerText: string | null;
+  bannerKind: 'win' | 'fail' | 'settling' | 'releasing' | null;
+  potTitle: string;
+  potNote: string;
+  overlayBanner: string | null;
+}
+
+// Single source of truth for terminal-state copy: separates the challenge
+// verdict (won/failed) from on-chain payment completion (paid/released).
+export function challengeResolutionDisplay(c: Challenge | null): ResolutionDisplay {
+  const none: ResolutionDisplay = {
+    bannerText: null,
+    bannerKind: null,
+    potTitle: 'Held pot',
+    potNote: 'Held · not yet paid',
+    overlayBanner: null,
+  };
+  if (!c) return none;
+
+  const pot = c.pot;
+  const pledges = c.pledges ?? [];
+  const paid = pot?.paidCount ?? pledges.filter(p => p.status === 'paid').length;
+  const released = pot?.releasedCount ?? pledges.filter(p => p.status === 'released').length;
+  const reconciling =
+    pot?.reconcilingCount ?? pledges.filter(p => p.status === 'reconciling').length;
+  const pending =
+    pot?.pendingCount ??
+    pledges.filter(p =>
+      p.status === 'held' || p.status === 'settling' || p.status === 'releasing' || p.status === 'reconciling'
+    ).length;
+
+  if (c.status === 'won') {
+    const total = pot?.eligibleCount ?? pledges.length;
+    if (total === 0) {
+      return {
+        bannerText: 'Challenge won — no pledges',
+        bannerKind: 'win',
+        potTitle: 'Pot',
+        potNote: 'No pledges to settle',
+        overlayBanner: 'CHALLENGE WON',
+      };
+    }
+    if (paid >= total && pending === 0 && reconciling === 0) {
+      return {
+        bannerText: 'Verified — pot paid',
+        bannerKind: 'win',
+        potTitle: 'Settled pot',
+        potNote: `${paid} of ${total} invoices paid`,
+        overlayBanner: 'SETTLED',
+      };
+    }
+    if (reconciling > 0) {
+      return {
+        bannerText: `Challenge won — ${paid} of ${total} paid (${reconciling} reconciling)`,
+        bannerKind: 'settling',
+        potTitle: 'Settling pot',
+        potNote: `${paid} of ${total} paid · ${reconciling} reconciling`,
+        overlayBanner: `SETTLING ${paid}/${total}`,
+      };
+    }
+    return {
+      bannerText: `Challenge won — settling ${paid} of ${total}`,
+      bannerKind: 'settling',
+      potTitle: 'Settling pot',
+      potNote: `Settling ${paid} of ${total} invoices`,
+      overlayBanner: `SETTLING ${paid}/${total}`,
+    };
+  }
+
+  if (c.status === 'failed' || c.status === 'cancelled') {
+    const total = pot?.totalPledgeCount ?? pledges.length;
+    if (total === 0) {
+      return {
+        bannerText: 'Challenge ended — no pledges',
+        bannerKind: 'fail',
+        potTitle: 'Pot',
+        potNote: 'No pledges to release',
+        overlayBanner: 'ENDED',
+      };
+    }
+    if (released >= total && pending === 0 && reconciling === 0) {
+      return {
+        bannerText: 'Failed — holds released',
+        bannerKind: 'fail',
+        potTitle: 'Released pot',
+        potNote: `${released} of ${total} holds released`,
+        overlayBanner: 'HOLDS RELEASED',
+      };
+    }
+    if (reconciling > 0) {
+      return {
+        bannerText: `Challenge ended — ${released} of ${total} released (${reconciling} reconciling)`,
+        bannerKind: 'releasing',
+        potTitle: 'Releasing pot',
+        potNote: `${released} of ${total} released · ${reconciling} reconciling`,
+        overlayBanner: `RELEASING ${released}/${total}`,
+      };
+    }
+    return {
+      bannerText: `Challenge ended — releasing ${released} of ${total}`,
+      bannerKind: 'releasing',
+      potTitle: 'Releasing pot',
+      potNote: `Releasing ${released} of ${total} holds`,
+      overlayBanner: `RELEASING ${released}/${total}`,
+    };
+  }
+
+  return none;
 }
 
 export function normalizeDryRun(raw: {

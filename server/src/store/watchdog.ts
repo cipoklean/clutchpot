@@ -67,7 +67,9 @@ export class ReconciliationWatchdog {
     };
 
     // 1. Rehydrate any persisted unfinalized holds into simulator memory after restart
-    const activePledges = this.store.findActiveUnfinalizedPledges();
+    const activePledges = this.store
+      .findActiveUnfinalizedPledges()
+      .filter((p) => p.fiberMode === "simulated-fiber-protocol");
     if (activePledges.length > 0) {
       this.fiber.rehydrateSimulatedHolds(
         activePledges.map((p) => {

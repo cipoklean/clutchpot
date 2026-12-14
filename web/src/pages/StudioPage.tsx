@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, isFinishedStatus, isWonStatus, viewerRoomUrl, overlayUrl, type ChallengeMode, type CodeEvaluation } from '../lib/api';
+import { api, isFinishedStatus, challengeResolutionDisplay, viewerRoomUrl, overlayUrl, type ChallengeMode, type CodeEvaluation } from '../lib/api';
 import { useChallengeStream, useInspector } from '../lib/live';
 import AimRushCanvas from '../components/AimRushCanvas';
 import ObsEmbed from '../components/ObsEmbed';
@@ -15,12 +15,18 @@ function solve(input) {
 
 const MODS = ['kestrel_m', 'anik_9', 'ollie.q'];
 
+const MODE_DEFAULTS: Record<ChallengeMode, { title: string; goal: number; durationSec: number }> = {
+  'aim-rush': { title: 'Aim Rush — 12 targets in 15s', goal: 12, durationSec: 15 },
+  'code-sprint': { title: 'Code Sprint — timed JS challenge', goal: 6, durationSec: 90 },
+  'stream-quorum': { title: 'Stream Quorum — live stream bounty', goal: 2, durationSec: 120 },
+};
+
 export default function StudioPage() {
   const [mode, setMode] = useState<ChallengeMode>('aim-rush');
   const [creatorHandle, setCreatorHandle] = useState('@nova_plays');
-  const [title, setTitle] = useState('Aim Rush — evening round');
-  const [goal, setGoal] = useState(15);
-  const [durationSec, setDurationSec] = useState(45);
+  const [title, setTitle] = useState(MODE_DEFAULTS['aim-rush'].title);
+  const [goal, setGoal] = useState(MODE_DEFAULTS['aim-rush'].goal);
+  const [durationSec, setDurationSec] = useState(MODE_DEFAULTS['aim-rush'].durationSec);
   const [code, setCode] = useState(DEFAULT_CODE);
   const [codeOut, setCodeOut] = useState<CodeEvaluation | null>(null);
   const [busy, setBusy] = useState(false);
@@ -42,6 +48,16 @@ export default function StudioPage() {
   useEffect(() => {
     if (challenge?.puzzle?.starterCode) setCode(challenge.puzzle.starterCode);
   }, [challenge?.puzzle?.id]);
+
+  function selectMode(next: ChallengeMode) {
+    setMode(next);
+    const defaultTitles = Object.values(MODE_DEFAULTS).map(d => d.title);
+    if (!title.trim() || defaultTitles.includes(title)) {
+      setTitle(MODE_DEFAULTS[next].title);
+    }
+    setGoal(MODE_DEFAULTS[next].goal);
+    setDurationSec(MODE_DEFAULTS[next].durationSec);
+  }
 
   async function create() {
     setBusy(true); setErr(null); setCodeOut(null);
@@ -83,6 +99,7 @@ export default function StudioPage() {
 
   const running = challenge?.status === 'live';
   const finished = isFinishedStatus(challenge?.status);
+  const res = challengeResolutionDisplay(challenge);
   const paid = (challenge?.pledges ?? []).filter(p => p.status === 'paid').length;
 
   return (
@@ -92,13 +109,13 @@ export default function StudioPage() {
         <div className="panel-card studio__form">
           <h2>Creator studio</h2>
           <div className="mode-tabs" role="group" aria-label="Challenge mode">
-            <button className={`mode-tab ${mode === 'aim-rush' ? 'is-on' : ''}`} onClick={() => setMode('aim-rush')}>
+            <button className={`mode-tab ${mode === 'aim-rush' ? 'is-on' : ''}`} onClick={() => selectMode('aim-rush')}>
               <b>Aim Rush</b><span>Server-verified 60 fps arena</span>
             </button>
-            <button className={`mode-tab ${mode === 'code-sprint' ? 'is-on' : ''}`} onClick={() => setMode('code-sprint')}>
+            <button className={`mode-tab ${mode === 'code-sprint' ? 'is-on' : ''}`} onClick={() => selectMode('code-sprint')}>
               <b>Code Sprint</b><span>Live JS test verifier</span>
             </button>
-            <button className={`mode-tab ${mode === 'stream-quorum' ? 'is-on' : ''}`} onClick={() => setMode('stream-quorum')}>
+            <button className={`mode-tab ${mode === 'stream-quorum' ? 'is-on' : ''}`} onClick={() => selectMode('stream-quorum')}>
               <b>Stream Quorum</b><span>Any Twitch/YouTube game</span>
             </button>
           </div>
@@ -164,7 +181,7 @@ export default function StudioPage() {
                 <div className={`arena-wrap`}>
                   <AimRushCanvas targets={challenge.activeTargets ?? []} running={!!running} interactive={!!running} finished={!!finished} combo={challenge.combo}
                     onHit={(tid, hx, hy) => void api.hit(challenge.id, tid, hx, hy).catch(() => {})} />
-                  {finished && <div className={`arena-banner ${isWonStatus(challenge.status) ? 'arena-banner--win' : 'arena-banner--fail'}`}>{isWonStatus(challenge.status) ? 'Verified' : 'Released'}</div>}
+                  {finished && res.bannerText && <div className={`arena-banner ${res.bannerKind === 'win' ? 'arena-banner--win' : res.bannerKind === 'fail' ? 'arena-banner--fail' : 'arena-banner--pending'}`}>{res.bannerText}</div>}
                 </div>
               )}
 
@@ -234,7 +251,7 @@ export default function StudioPage() {
                 <h3 style={{ margin: '0 0 8px', font: '500 16px/1.2 var(--font-text)' }}>Settlement tracker</h3>
                 {(challenge.pledges ?? []).length === 0 && <p className="muted" style={{ margin: 0, fontSize: 13 }}>No pledges yet.</p>}
                 <table className="insp__table">
-                  <thead><tr><th>Viewer</th><th>Amount</th><th>Status</th><th>Settled</th></tr></thead>
+                  <thead><tr><th>Viewer</th><th>Amount</th><th>Status</th><th>Latency</th></tr></thead>
                   <tbody>
                     {(challenge.pledges ?? []).map(p => (
                       <tr key={p.id}><td>{p.handle}</td><td>{p.amountCkb} CKB</td><td><StatusChip status={p.status} /></td><td>{p.settlementMs != null ? `${p.settlementMs} ms` : '—'}</td></tr>

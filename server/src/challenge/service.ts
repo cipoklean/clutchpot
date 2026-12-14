@@ -67,6 +67,18 @@ export interface PotSummary {
   paidCount: number;
   releasedCount: number;
   totalPledgeCount: number;
+  settlingCount: number;
+  releasingCount: number;
+  reconcilingCount: number;
+  pendingCount: number;
+  paymentState:
+    | "idle"
+    | "holding"
+    | "settling"
+    | "paid"
+    | "releasing"
+    | "released"
+    | "partial";
 }
 
 export interface ChallengeSummary extends ChallengeRecord {
@@ -142,7 +154,10 @@ export class ChallengeService {
     this.timers.delete(challengeId);
   }
 
-  computePotSummary(pledges: PledgeRecord[]): PotSummary {
+  computePotSummary(
+    pledges: PledgeRecord[],
+    challengeStatus?: ChallengeStatus
+  ): PotSummary {
     let totalHeld = 0n;
     let totalSettled = 0n;
     let totalReleased = 0n;
@@ -150,13 +165,25 @@ export class ChallengeService {
     let heldCount = 0;
     let paidCount = 0;
     let releasedCount = 0;
+    let settlingCount = 0;
+    let releasingCount = 0;
+    let reconcilingCount = 0;
 
     for (const p of pledges) {
       const amt = BigInt(p.amountShannons);
       if (p.eligibleForPot) eligibleCount++;
-      if (p.status === "held" || p.status === "settling" || p.status === "releasing") {
+      if (p.status === "held") {
         if (p.eligibleForPot) totalHeld += amt;
         heldCount++;
+      } else if (p.status === "settling") {
+        if (p.eligibleForPot) totalHeld += amt;
+        settlingCount++;
+      } else if (p.status === "releasing") {
+        if (p.eligibleForPot) totalHeld += amt;
+        releasingCount++;
+      } else if (p.status === "reconciling") {
+        if (p.eligibleForPot) totalHeld += amt;
+        reconcilingCount++;
       } else if (p.status === "paid") {
         totalSettled += amt;
         paidCount++;
@@ -164,6 +191,34 @@ export class ChallengeService {
         totalReleased += amt;
         releasedCount++;
       }
+    }
+
+    const pendingCount = heldCount + settlingCount + releasingCount + reconcilingCount;
+
+    let paymentState: PotSummary["paymentState"] = "idle";
+    if (pledges.length === 0) {
+      paymentState = "idle";
+    } else if (challengeStatus === "won") {
+      if (eligibleCount === 0) paymentState = "idle";
+      else if (
+        paidCount === eligibleCount &&
+        pendingCount === 0 &&
+        reconcilingCount === 0
+      )
+        paymentState = "paid";
+      else if (reconcilingCount > 0) paymentState = "partial";
+      else paymentState = "settling";
+    } else if (challengeStatus === "failed" || challengeStatus === "cancelled") {
+      if (
+        releasedCount === pledges.length &&
+        pendingCount === 0 &&
+        reconcilingCount === 0
+      )
+        paymentState = "released";
+      else if (reconcilingCount > 0) paymentState = "partial";
+      else paymentState = "releasing";
+    } else {
+      paymentState = heldCount > 0 ? "holding" : "idle";
     }
 
     return {
@@ -179,6 +234,11 @@ export class ChallengeService {
       paidCount,
       releasedCount,
       totalPledgeCount: pledges.length,
+      settlingCount,
+      releasingCount,
+      reconcilingCount,
+      pendingCount,
+      paymentState,
     };
   }
 
@@ -189,7 +249,7 @@ export class ChallengeService {
       const pledges = this.store.listPledgesForChallenge(c.id);
       return {
         ...c,
-        pot: this.computePotSummary(pledges),
+        pot: this.computePotSummary(pledges, c.status),
         serverTime: now,
       };
     });
@@ -222,7 +282,7 @@ export class ChallengeService {
 
     return {
       ...c,
-      pot: this.computePotSummary(pledges),
+      pot: this.computePotSummary(pledges, c.status),
       pledges: pledges.map(toPublicPledge),
       events,
       activeTargets,
@@ -658,13 +718,21 @@ export class ChallengeService {
       this.store.insertPledge(latePledge);
 
       try {
-        const cancelRes = await this.fiber.cancelHoldInvoice(holdResult.paymentHash);
+        const cancelRes = await this.fiber.cancelHoldInvoice(
+          holdResult.paymentHash,
+          holdResult.mode
+        );
         const updated = this.store.updatePledge(pledgeId, {
-          status: "released",
+          status: cancelRes.confirmed ? "released" : "reconciling",
           invoiceStatus: cancelRes.invoiceStatus,
           paymentStatus: cancelRes.paymentStatus,
           settlementMs: cancelRes.settlementMs,
-          settledAt: Date.now(),
+          ...(cancelRes.confirmed
+            ? { settledAt: Date.now() }
+            : {
+                errorMessage:
+                  "Cancellation not yet confirmed on both Fiber nodes (awaiting Cancelled/Failed)",
+              }),
         })!;
         this.sse.broadcast(challengeId, "pledge_updated", toPublicPledge(updated));
         throw new AppHttpError(
@@ -1242,6 +1310,8 @@ export class ChallengeService {
         status: shouldSettle ? "settling" : "releasing",
       });
     }
+    // Let connected UIs show "settling"/"releasing" immediately.
+    this.sse.broadcast(challengeId, "challenge_update", this.getChallengeDetail(challengeId));
 
     await Promise.allSettled(
       actionable.map(async (p) => {
@@ -1250,8 +1320,21 @@ export class ChallengeService {
           if (shouldSettle) {
             const res = await this.fiber.settleHoldInvoice(
               p.paymentHash as HexString,
-              p.paymentPreimage as HexString
+              p.paymentPreimage as HexString,
+              p.fiberMode
             );
+            if (!res.confirmed) {
+              failedCount++;
+              const reconciled = this.store.updatePledge(p.id, {
+                status: "reconciling",
+                invoiceStatus: res.invoiceStatus,
+                paymentStatus: res.paymentStatus,
+                errorMessage:
+                  "Settlement not yet confirmed on both Fiber nodes (awaiting Paid/Success)",
+              })!;
+              this.sse.broadcast(challengeId, "pledge_updated", toPublicPledge(reconciled));
+              return;
+            }
             const updated = this.store.updatePledge(p.id, {
               status: "paid",
               invoiceStatus: res.invoiceStatus,
@@ -1265,6 +1348,7 @@ export class ChallengeService {
             settledCount++;
             settledShannons += BigInt(p.amountShannons);
 
+            this.sse.broadcast(challengeId, "pledge_updated", toPublicPledge(updated));
             this.sse.broadcast(challengeId, "resolution_progress", {
               challengeId,
               verdict,
@@ -1282,7 +1366,22 @@ export class ChallengeService {
               settledCkb: shannonsToCkbNumber(settledShannons),
             });
           } else {
-            const res = await this.fiber.cancelHoldInvoice(p.paymentHash as HexString);
+            const res = await this.fiber.cancelHoldInvoice(
+              p.paymentHash as HexString,
+              p.fiberMode
+            );
+            if (!res.confirmed) {
+              failedCount++;
+              const reconciled = this.store.updatePledge(p.id, {
+                status: "reconciling",
+                invoiceStatus: res.invoiceStatus,
+                paymentStatus: res.paymentStatus,
+                errorMessage:
+                  "Cancellation not yet confirmed on both Fiber nodes (awaiting Cancelled/Failed)",
+              })!;
+              this.sse.broadcast(challengeId, "pledge_updated", toPublicPledge(reconciled));
+              return;
+            }
             const updated = this.store.updatePledge(p.id, {
               status: "released",
               invoiceStatus: res.invoiceStatus,
@@ -1296,6 +1395,7 @@ export class ChallengeService {
             cancelledCount++;
             releasedShannons += BigInt(p.amountShannons);
 
+            this.sse.broadcast(challengeId, "pledge_updated", toPublicPledge(updated));
             this.sse.broadcast(challengeId, "resolution_progress", {
               challengeId,
               verdict,

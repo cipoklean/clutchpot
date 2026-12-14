@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClutchPotApp, type ClutchPotRuntime } from "../app.js";
 import {
   ckbToShannons,
@@ -952,5 +952,174 @@ describe("Clutch Pot Backend — Fiber v0.10.1 Hold Invoice & Challenge Engine",
 
     const inspEnd = await apiJson(ts.baseUrl, "GET", "/api/fiber/inspector");
     expect(inspEnd.data.channelSummary.viewerAvailableCkb).toBeCloseTo(viewerBefore, 6);
+  });
+
+  it("11/12. Partial / unconfirmed settlement keeps pledge in reconciling (never prematurely paid)", async () => {
+    const created = await apiJson(ts.baseUrl, "POST", "/api/challenges", {
+      creatorHandle: "@coder",
+      title: "Partial settle check",
+      mode: "aim-rush",
+      targetGoal: 1,
+      durationSec: 30,
+      openImmediately: true,
+    });
+    expect(created.status).toBe(201);
+    const chId = created.data.challenge.id;
+
+    const p1 = await apiJson(ts.baseUrl, "POST", `/api/challenges/${chId}/pledges`, {
+      viewerHandle: "@fan_a", amountCkb: 5, dareMessage: "d1",
+    });
+    const p2 = await apiJson(ts.baseUrl, "POST", `/api/challenges/${chId}/pledges`, {
+      viewerHandle: "@fan_b", amountCkb: 10, dareMessage: "d2",
+    });
+    expect(p1.status).toBe(201);
+    expect(p2.status).toBe(201);
+    const p2Hash = p2.data.pledge.paymentHash;
+
+    // Simulate a second pledge whose settlement stays unconfirmed (Paid on
+    // creator invoice but viewer payment still Inflight).
+    const orig = ts.runtime.fiber.settleHoldInvoice.bind(ts.runtime.fiber);
+    const stub = vi
+      .spyOn(ts.runtime.fiber, "settleHoldInvoice")
+      .mockImplementation(async (hash: any, pre: any, mode?: any) => {
+        const res = await orig(hash, pre, mode);
+        if (hash === p2Hash) {
+          return { ...res, confirmed: false, paymentStatus: "Inflight" };
+        }
+        return res;
+      });
+
+    await apiJson(ts.baseUrl, "POST", `/api/challenges/${chId}/start`, { countdownSec: 0 });
+    const liveDetail = await apiJson(ts.baseUrl, "GET", `/api/challenges/${chId}`);
+    const target = liveDetail.data.challenge.activeTargets[0];
+    const hit = await apiJson(ts.baseUrl, "POST", `/api/challenges/${chId}/hit`, {
+      targetId: target.id, x: target.x, y: target.y,
+    });
+    expect(hit.data.won).toBe(true);
+
+    await new Promise((r) => setTimeout(r, 100));
+    const detail = await apiJson(ts.baseUrl, "GET", `/api/challenges/${chId}`);
+    stub.mockRestore();
+
+    expect(detail.data.challenge.status).toBe("won");
+    const pledges = detail.data.challenge.pledges;
+    const rec1 = pledges.find((p: any) => p.id === p1.data.pledge.id);
+    const rec2 = pledges.find((p: any) => p.id === p2.data.pledge.id);
+    expect(rec1.status).toBe("paid");
+    expect(rec2.status).toBe("reconciling");
+    expect(detail.data.challenge.pot.paymentState).toBe("partial");
+    expect(detail.data.challenge.pot.paidCount).toBe(1);
+    expect(detail.data.challenge.pot.reconcilingCount).toBe(1);
+  });
+
+  it("13. Per-pledge transport pinning: sim pledge settles on simulator; live-tagged pledge refuses simulator fallback", async () => {
+    const created = await apiJson(ts.baseUrl, "POST", "/api/challenges", {
+      creatorHandle: "@coder",
+      title: "Transport pinning",
+      mode: "aim-rush",
+      targetGoal: 1,
+      durationSec: 30,
+      openImmediately: true,
+    });
+    const chId = created.data.challenge.id;
+    const p = await apiJson(ts.baseUrl, "POST", `/api/challenges/${chId}/pledges`, {
+      viewerHandle: "@pinner", amountCkb: 5, dareMessage: "pin",
+    });
+    expect(p.status).toBe(201);
+    const rec = ts.runtime.store.listPledgesForChallenge(chId)[0];
+    expect(rec.fiberMode).toBe("simulated-fiber-protocol");
+
+    // Simulated pledge settles cleanly when pinned to its original transport.
+    const settled = await ts.runtime.fiber.settleHoldInvoice(
+      rec.paymentHash as any,
+      rec.paymentPreimage as any,
+      "simulated-fiber-protocol"
+    );
+    expect(settled.confirmed).toBe(true);
+    expect(settled.invoiceStatus).toBe("Paid");
+
+    // A pledge tagged live-fiber-testnet must NEVER fall back to the
+    // simulator: the live RPC call throws (no fnn reachable in tests).
+    const ch2 = await apiJson(ts.baseUrl, "POST", "/api/challenges", {
+      creatorHandle: "@coder",
+      title: "Pinned live pledge",
+      mode: "aim-rush",
+      targetGoal: 1,
+      durationSec: 30,
+      openImmediately: true,
+    });
+    const ch2Id = ch2.data.challenge.id;
+    const p2 = await apiJson(ts.baseUrl, "POST", `/api/challenges/${ch2Id}/pledges`, {
+      viewerHandle: "@livepin", amountCkb: 5, dareMessage: "pin",
+    });
+    expect(p2.status).toBe(201);
+    const liveRec = ts.runtime.store.listPledgesForChallenge(ch2Id)[0];
+    (ts.runtime.store as any).db
+      .prepare("UPDATE pledges SET fiber_mode = ? WHERE id = ?")
+      .run("live-fiber-testnet", liveRec.id);
+
+    await expect(
+      ts.runtime.fiber.settleHoldInvoice(
+        liveRec.paymentHash as any,
+        liveRec.paymentPreimage as any,
+        "live-fiber-testnet"
+      )
+    ).rejects.toThrow();
+
+    // Through the reconciler it ends up 'reconciling', not 'paid'.
+    await ts.runtime.service.reconcileChallengePledges(ch2Id, "won");
+    const after = ts.runtime.store.listPledgesForChallenge(ch2Id)[0];
+    expect(after.status).toBe("reconciling");
+  });
+
+  it("14. Simulator ledger accounting invariant: available + pendingHold + creator + 2×reserve === totalFunding (750) across the lifecycle", async () => {
+    const invariant = async (label: string) => {
+      const insp = await apiJson(ts.baseUrl, "GET", "/api/fiber/inspector");
+      const s = insp.data.channelSummary;
+      const sum = s.viewerAvailableCkb + s.viewerPendingHoldCkb + s.creatorBalanceCkb + 2 * s.v2ReservePerSideCkb;
+      expect({ label, sum }).toEqual({ label, sum: s.totalFundingCkb });
+      expect(s.totalFundingCkb).toBeCloseTo(750, 2);
+    };
+
+    await invariant("before pledging");
+
+    const created = await apiJson(ts.baseUrl, "POST", "/api/challenges", {
+      creatorHandle: "@coder",
+      title: "Ledger invariant",
+      mode: "aim-rush",
+      targetGoal: 1,
+      durationSec: 30,
+      openImmediately: true,
+    });
+    const chId = created.data.challenge.id;
+    await apiJson(ts.baseUrl, "POST", `/api/challenges/${chId}/pledges`, {
+      viewerHandle: "@ledger", amountCkb: 10, dareMessage: "inv",
+    });
+    await invariant("hold active");
+
+    await apiJson(ts.baseUrl, "POST", `/api/challenges/${chId}/start`, { countdownSec: 0 });
+    const liveDetail = await apiJson(ts.baseUrl, "GET", `/api/challenges/${chId}`);
+    const target = liveDetail.data.challenge.activeTargets[0];
+    await apiJson(ts.baseUrl, "POST", `/api/challenges/${chId}/hit`, {
+      targetId: target.id, x: target.x, y: target.y,
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    await invariant("after win settlement");
+
+    const ch2 = await apiJson(ts.baseUrl, "POST", "/api/challenges", {
+      creatorHandle: "@coder",
+      title: "Ledger invariant 2",
+      mode: "aim-rush",
+      targetGoal: 1,
+      durationSec: 30,
+      openImmediately: true,
+    });
+    const ch2Id = ch2.data.challenge.id;
+    await apiJson(ts.baseUrl, "POST", `/api/challenges/${ch2Id}/pledges`, {
+      viewerHandle: "@ledger2", amountCkb: 10, dareMessage: "inv2",
+    });
+    await apiJson(ts.baseUrl, "POST", `/api/challenges/${ch2Id}/forfeit`);
+    await new Promise((r) => setTimeout(r, 100));
+    await invariant("after cancel/release");
   });
 });

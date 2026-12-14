@@ -7,7 +7,7 @@ Conditional live-stream challenge pots powered by Nervos Fiber Network Hold Invo
 - **Hackathon:** [Show Me the Use Case: Fiber Network Product Hackathon](https://talk.nervos.org/t/show-me-the-use-case-fiber-network-product-hackathon-announcement/11371)
 - **Protocol:** [Nervos Fiber Network `v0.10.1`](https://github.com/nervosnetwork/fiber/releases/tag/v0.10.1) (Hold Invoices, `dry_run` preflight, `custom_records` TLV)
 - **Core Surfaces:** Marketing Landing Page (`/`), Judge Interactive Demo (`/app/demo`), Creator Studio (`/app/studio`), Viewer Arena (`/app/c/:id`), OBS Browser Source (`/app/overlay/:id`)
-- **Challenge Verifiers:** `Aim Rush` (server-seeded 60fps target arena), `Code Sprint` (sandboxed 500ms JS test runner), `Stream Quorum` (disclosed manual 2-of-3 mod quorum)
+- **Challenge Verifiers:** `Aim Rush` (server-seeded 60fps target arena), `Code Sprint` (Node 24 `--permission` child process + 500ms `node:vm` JS test runner), `Stream Quorum` (disclosed manual 2-of-3 mod quorum)
 
 ---
 
@@ -63,7 +63,7 @@ Clutch Pot is framed strictly as **conditional creator support**, not betting: v
 |---|---|---|
 | Fiber Runtime Scripts | `fiber/scripts/` | Downloads native `fnn v0.10.1`, generates encrypted node keys, boots dual local Testnet nodes (`8227` creator, `8229` viewer), opens a V2 private CKB channel, and verifies both Win and Fail/Release Hold Invoice lifecycles live. |
 | Dual-Mode Fiber Engine | `server/src/fiber/` | JSON-RPC client (`rpc.ts`), auto-probing engine (`engine.ts`) that uses `live-fiber-testnet` when a funded `CHANNEL_READY` channel is detected, and a disclosed `simulated-fiber-protocol` adapter (`simulator.ts`) modeling exact `fnn v0.10.1` states and V2 100 CKB per-side reserves. |
-| Challenge Verifiers | `server/src/challenge/` | Server-authoritative state machine (`service.ts`), deterministic seeded `Aim Rush` target spawner and hit validator (`aimRush.ts`), sandboxed 500ms `node:vm` `Code Sprint` runner with 3 puzzles (`codeSprint.ts`), and 2-of-3 `Stream Quorum` console (`streamQuorum.ts`). |
+| Challenge Verifiers | `server/src/challenge/` | Server-authoritative state machine (`service.ts`), deterministic seeded `Aim Rush` target spawner and hit validator (`aimRush.ts`), `Code Sprint` runner with 3 puzzles — untrusted JS executes inside a locked-down Node 24 `--permission` child process (empty env, no fs/net) with a 500ms `node:vm` per-case timeout (`codeSprint.ts`), and 2-of-3 `Stream Quorum` console (`streamQuorum.ts`). |
 | SQLite Store & Watchdog | `server/src/store/` | Built-in `node:sqlite` durability (`db.ts`) storing challenges, private preimages, idempotency keys, and event logs; `ReconciliationWatchdog` (`watchdog.ts`) expires stale rounds and resumes interrupted per-pledge settlements/cancellations after restarts. |
 | Real-Time SSE Sync | `server/src/sse/broadcaster.ts` | Pushes `snapshot`, `pledge_held`, `pledge_updated`, `challenge_updated`, `aim_target`, `aim_hit`, and `challenge_resolved` events simultaneously to Viewer Arena, Creator Studio, Judge Demo, and OBS overlays. |
 | REST API | `server/src/routes/` | Endpoints for health & Fiber Inspector (`/api/health`, `/api/fiber/inspector`, `/api/fiber/mode`), challenge lifecycle (`/api/challenges/*`), and pledge dry-run/creation/receipts (`/api/challenges/:id/pledges*`, `/api/pledges/:pledgeId/receipt`). |
@@ -133,7 +133,7 @@ pnpm run start
 2. **Accurate Fiber state semantics:** `Received` is presented strictly as **Held** (not paid). Because Fiber resolves each Hold Invoice separately rather than as a single atomic batch, settlement progress is reported per invoice (`N of M invoices paid`) and cancellation reports **Funds released** only after confirmation.
 3. **Preimage confidentiality invariant:** `payment_preimage` is generated server-side and stored privately in SQLite. Public serializers strip it unconditionally, and `GET /api/pledges/:pledgeId/receipt` returns `payment_preimage` only when `status === "paid"` and the caller provides the matching per-pledge `receiptToken`.
 4. **Honest mode disclosure:** The active transport (`live-fiber-testnet` vs `simulated-fiber-protocol`) and any fallback reason are exposed in `/api/health`, `/api/fiber/inspector`, and the UI header badge. Simulated mode never fabricates live Testnet transaction IDs.
-5. **Server-authoritative verifiers & sandboxing:** `Aim Rush` target trajectories and hit windows are generated and validated on the server. `Code Sprint` runs untrusted JavaScript inside an isolated `node:vm` context with a 500ms execution timeout so infinite loops terminate safely. `Stream Quorum` is explicitly labeled as a manual 2-of-3 moderator consensus flow.
+5. **Server-authoritative verifiers & sandboxing:** `Aim Rush` target trajectories and hit windows are generated and validated on the server. `Code Sprint` runs untrusted JavaScript inside an isolated child process (`node --permission`, empty env, no fs/child_process/worker access) containing a `node:vm` context with string/wasm codeGeneration disabled and a 500ms per-case execution timeout, so infinite loops and escape attempts terminate safely. `Stream Quorum` is explicitly labeled as a manual 2-of-3 moderator consensus flow.
 6. **Idempotency, cutoffs & crash recovery:** Pledge creation supports `X-Idempotency-Key` replay protection and rejects late pledges once a challenge leaves `open`. `ReconciliationWatchdog` persists across server restarts to cancel expired rounds and resume any `settling` or `releasing` invoices.
 7. **Secret & key hygiene:** Node keys (`fiber/data/*/ckb/key`), SQLite files (`server/data/`), and local runtime logs are gitignored. `fnn v0.10.1` encrypts generated keys in-place on startup.
 
@@ -147,7 +147,7 @@ All figures below were measured directly during local integration and Testnet ru
   - Funded private `CHANNEL_READY` channel (`600 CKB` total funding with `100 CKB` V2 reserve per side).
   - **Win path:** `new_invoice` -> `send_payment(dry_run: true)` -> `send_payment(custom_records: 0x1001)` -> `Received` (`Inflight`) -> `settle_invoice(preimage)` -> `Paid` (`Success`), viewer learned preimage, creator local balance incremented by exact pledge amount.
   - **Fail / Release path:** `Received` (`Inflight`) -> `cancel_invoice(payment_hash)` -> `Cancelled` (`Failed: InvoiceCancelled`), `offered_tlc_balance` returned to `0`, viewer local balance restored (`335 CKB` viewer available + `65 CKB` creator balance + `200 CKB` V2 reserves = `600 CKB`).
-- **Backend Integration Suite (`pnpm test`):** 10/10 Vitest tests passing in ~4s covering dry-run fee estimation, TLV custom-record round-trip, Win settlement with SHA-256 preimage verification, Fail/Forfeit hold cancellation, late-pledge cutoff & idempotency replay, crash-recovery watchdog reconciliation, `Code Sprint` VM pass + infinite-loop timeout, and `Stream Quorum` 2-of-3 resolution.
+- **Backend Integration Suite (`pnpm test`):** 14/14 Vitest tests passing in ~4s covering dry-run fee estimation, TLV custom-record round-trip, Win settlement with SHA-256 preimage verification, Fail/Forfeit hold cancellation, late-pledge cutoff & idempotency replay, crash-recovery watchdog reconciliation, `Code Sprint` VM pass + infinite-loop timeout, and `Stream Quorum` 2-of-3 resolution.
 - **Full-Stack Browser E2E:** Verified in headless Chrome against the live Testnet backend with **0 console errors** and **0 failed network requests**, confirming live Hold -> Win -> Paid receipt WebCrypto verification, live Forfeit -> Release, Studio `Code Sprint` creation, standalone OBS overlay rendering, and zero horizontal overflow (`scrollWidth === clientWidth`) at `390px` mobile width.
 - **Landing Page Verification:** `web/dist/index.html` passed automated browser checks covering copy lint, responsive layout consistency at `1440px` / `1024px` / `820px` / `768px` / `390px`, visual overlap/gap checks, and page performance.
 
@@ -178,10 +178,10 @@ clutchpot/
 │       ├── index.ts                # HTTP server entrypoint & graceful shutdown
 │       ├── app.ts                  # Express app, API routes & static web/dist hosting
 │       ├── __tests__/
-│       │   └── clutch-pot.test.ts  # 10 end-to-end backend & verifier tests
+│       │   └── clutch-pot.test.ts  # 14 end-to-end backend & verifier tests
 │       ├── challenge/
 │       │   ├── aimRush.ts          # Deterministic seeded target spawner & hit validator
-│       │   ├── codeSprint.ts       # 3 coding puzzles + 500ms sandboxed node:vm runner
+│       │   ├── codeSprint.ts       # 3 coding puzzles + Node 24 --permission child-process sandboxed runner
 │       │   ├── service.ts          # Challenge lifecycle, per-pledge settlement/cancellation
 │       │   └── streamQuorum.ts     # Manual 2-of-3 moderator quorum tallying
 │       ├── fiber/
@@ -306,4 +306,4 @@ pnpm run start
 
 - Built for the Nervos Community Catalyst **Show Me the Use Case: Fiber Network Product Hackathon** using **CKB Testnet only**. Do not configure mainnet keys or real funds with this prototype.
 - **Disclosed simulation fallback:** When live funded `fnn v0.10.1` nodes are unavailable, Clutch Pot falls back to an in-process protocol simulator (`server/src/fiber/simulator.ts`) and clearly labels every UI surface and API response as `simulated-fiber-protocol`.
-- **Verifier trust boundary:** `Aim Rush` and `Code Sprint` scoring runs on the Clutch Pot server, and `Stream Quorum` relies on designated human moderators. The server acts as a trusted challenge verifier that holds the invoice preimage until the challenge verdict is reached.
+- **Verifier trust boundary:** `Aim Rush` and `Code Sprint` scoring runs on the Clutch Pot server, and `Stream Quorum` relies on designated human moderators. The hosted demo server currently operates both demo Fiber nodes, runs the challenge verifiers, and holds invoice preimages until settlement. Browser WebCrypto `SHA-256(preimage) === payment_hash` proves preimage/payment commitment consistency — not trustless fairness of the challenge verdict.

@@ -1,5 +1,5 @@
 import { useChallengeStream, useNow, challengeClockSec } from '../lib/live';
-import { isFinishedStatus, isWonStatus } from '../lib/api';
+import { isFinishedStatus, challengeResolutionDisplay } from '../lib/api';
 import AimRushCanvas from '../components/AimRushCanvas';
 import PledgeRail from '../components/PledgeRail';
 import FiberInspector from '../components/FiberInspector';
@@ -11,8 +11,22 @@ export default function ViewerPage({ id }: { id: string }) {
   const { inspector, reload: reloadInspector } = useInspector(15000);
   const running = challenge?.status === 'live';
   const finished = isFinishedStatus(challenge?.status);
-  const now = useNow(!!running || challenge?.status === 'countdown');
+  const res = challengeResolutionDisplay(challenge);
+  // tick during the live round AND during the open pledge window so the
+  // pledge-deadline countdown stays accurate
+  const ticking = !!running || challenge?.status === 'countdown'
+    || (challenge?.status === 'open' && challenge?.pledgeDeadlineAt != null);
+  const now = useNow(ticking);
   const clockSec = challengeClockSec(challenge, now);
+
+  const pledgeWindowSec =
+    challenge?.status === 'open' && challenge?.pledgeDeadlineAt != null
+      ? Math.max(0, (challenge.pledgeDeadlineAt - now) / 1000)
+      : null;
+
+  function scrollToComposer() {
+    document.getElementById('pledge-composer')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 
   return (
     <>
@@ -23,9 +37,25 @@ export default function ViewerPage({ id }: { id: string }) {
             <h1>{challenge?.title ?? 'Live round'}</h1>
             {challenge && <StatusChip status={challenge.status} />}
             <span className="sub">
-              {challenge ? `${modeName(challenge.mode)} · ${challenge.goal ?? '—'} goal` : 'Loading the round'}
+              {challenge
+                ? `${modeName(challenge.mode)} · by ${challenge.creatorHandle ?? '@creator'}`
+                : 'Loading the round'}
             </span>
           </div>
+
+          {challenge && (
+            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+              {rulesLine(challenge)}
+              {pledgeWindowSec != null && (
+                <> · Pledge window: <span className="mono">{fmtLeft(pledgeWindowSec)}</span> left</>
+              )}
+              {clockSec != null && challenge.status !== 'open' && (
+                <> · <span className="mono">{clockSec.toFixed(1)}s left</span></>
+              )}
+              {finished && <> · {res.potNote}</>}
+            </p>
+          )}
+
           <div className="arena-wrap is-spectator">
             <AimRushCanvas
               targets={challenge?.activeTargets ?? []}
@@ -34,9 +64,9 @@ export default function ViewerPage({ id }: { id: string }) {
               finished={!!finished}
               combo={challenge?.combo}
             />
-            {finished && (
-              <div className={`arena-banner ${isWonStatus(challenge?.status) ? 'arena-banner--win' : 'arena-banner--fail'}`}>
-                {isWonStatus(challenge?.status) ? 'Verified — pot paid' : 'Failed — holds released'}
+            {finished && res.bannerText && (
+              <div className={`arena-banner ${res.bannerKind === 'win' ? 'arena-banner--win' : res.bannerKind === 'fail' ? 'arena-banner--fail' : 'arena-banner--pending'}`}>
+                {res.bannerText}
               </div>
             )}
           </div>
@@ -44,7 +74,6 @@ export default function ViewerPage({ id }: { id: string }) {
             <p className="muted" style={{ margin: 0, fontSize: 13 }}>
               Score <span className="mono">{challenge.score ?? 0}{challenge.goal ? `/${challenge.goal}` : ''}</span>
               {challenge.combo ? <> · combo <span className="mono">×{challenge.combo}</span></> : null}
-              {clockSec != null ? <> · <span className="mono">{clockSec.toFixed(1)}s left</span></> : null}
             </p>
           )}
           {challenge?.mode === 'stream-quorum' && challenge.quorum && (
@@ -63,9 +92,19 @@ export default function ViewerPage({ id }: { id: string }) {
           <FiberInspector inspector={inspector} challenge={challenge ?? null} onRefresh={reloadInspector} />
         </div>
         <div className="broadcast__rail">
-          <PledgeRail challenge={challenge ?? null} canPledge={!!challenge && challenge.status !== 'live' && !finished} />
+          <PledgeRail challenge={challenge ?? null} canPledge={!!challenge && challenge.status === 'open'} />
         </div>
       </div>
+
+      {challenge?.status === 'open' && (
+        <div className="pledge-bar">
+          <span className="pledge-bar__pot">{challenge.potCkb} CKB held</span>
+          {pledgeWindowSec != null && (
+            <span className="pledge-bar__window mono">{fmtLeft(pledgeWindowSec)} left</span>
+          )}
+          <button className="btn btn--sm" onClick={scrollToComposer}>Pledge CKB</button>
+        </div>
+      )}
     </>
   );
 }
@@ -74,3 +113,15 @@ function modeName(m?: string) {
   return m === 'aim-rush' ? 'Aim Rush' : m === 'code-sprint' ? 'Code Sprint' : m === 'stream-quorum' ? 'Stream Quorum' : 'Challenge';
 }
 
+function rulesLine(c: { mode: string; goal?: number; durationSec?: number }) {
+  if (c.mode === 'aim-rush') return `Hit ${c.goal ?? '—'} targets in ${c.durationSec ?? '—'}s`;
+  if (c.mode === 'code-sprint') return `Pass all ${c.goal ?? '—'} server JS tests`;
+  if (c.mode === 'stream-quorum') return '2-of-3 moderator quorum';
+  return 'Challenge rules';
+}
+
+function fmtLeft(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return m > 0 ? `${m}m ${s}s` : `${s}s`;
+}

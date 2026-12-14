@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, isFinishedStatus, isWonStatus, type DemoSession } from '../lib/api';
+import { api, isFinishedStatus, isWonStatus, challengeResolutionDisplay, type DemoSession } from '../lib/api';
 import { useChallengeStream, useInspector, useNow, challengeClockSec } from '../lib/live';
 import AimRushCanvas from '../components/AimRushCanvas';
 import PledgeRail from '../components/PledgeRail';
@@ -15,6 +15,7 @@ export default function DemoPage() {
   const [initErr, setInitErr] = useState<string | null>(null);
   const [role, setRole] = useState<Role>('dual');
   const [muted, setM] = useState(isMuted());
+  const [oppositeGuide, setOppositeGuide] = useState<'release' | 'win' | null>(null);
   const id = session?.challenge?.id;
   const { challenge, reconnecting } = useChallengeStream(id);
   const { inspector, reload: reloadInspector } = useInspector();
@@ -27,6 +28,7 @@ export default function DemoPage() {
 
   const init = useCallback(() => {
     setInitErr(null);
+    setOppositeGuide(null);
     api.demoSession()
       .then(s => { setSession(s); triedOpposite.current.clear(); })
       .catch(e => setInitErr(String(e?.message ?? e)));
@@ -36,6 +38,11 @@ export default function DemoPage() {
 
   const running = challenge?.status === 'live';
   const finished = isFinishedStatus(challenge?.status);
+  const res = challengeResolutionDisplay(challenge);
+
+  useEffect(() => {
+    if (id && challenge?.id === id && finished) setOppositeGuide(null);
+  }, [id, challenge?.id, finished]);
 
   // refresh the inspector whenever the pot state changes so judges watch
   // the real Testnet channel balance shift
@@ -70,15 +77,7 @@ export default function DemoPage() {
     try {
       const s = await api.demoSession();
       setSession(s);
-      const nid = s.challenge?.id;
-      if (!nid) return;
-      if (isWonStatus(challenge.status)) {
-        // exercise the fail -> cancel_invoice -> Released path on the fresh round
-        setTimeout(() => { void api.forfeit(nid).catch(() => {}); }, 600);
-      } else {
-        // exercise the win path: open and start the fresh round
-        setTimeout(() => { void api.start(nid).catch(() => {}); }, 400);
-      }
+      setOppositeGuide(isWonStatus(challenge.status) ? 'release' : 'win');
     } catch { /* ignore */ }
   }
 
@@ -110,12 +109,20 @@ export default function DemoPage() {
             {countdown != null && (
               <div className="arena-overlay"><span className="countdown">{countdown}</span></div>
             )}
-            {finished && (
-              <div className={`arena-banner ${isWonStatus(challenge?.status) ? 'arena-banner--win' : 'arena-banner--fail'}`}>
-                {isWonStatus(challenge?.status) ? 'Verified — pot paid' : 'Failed — holds released'}
+            {finished && res.bannerText && (
+              <div className={`arena-banner ${res.bannerKind === 'win' ? 'arena-banner--win' : res.bannerKind === 'fail' ? 'arena-banner--fail' : 'arena-banner--pending'}`}>
+                {res.bannerText}
               </div>
             )}
           </div>
+
+          {oppositeGuide && !finished && (
+            <div className="callout callout--guide">
+              {oppositeGuide === 'release'
+                ? 'Opposite outcome ready (Release path): place your own pledge or inspect a withheld receipt on the right, then click Start attempt → Forfeit / test release to see Fiber cancel_invoice restore the viewer balance.'
+                : 'Opposite outcome ready (Win path): place your own pledge (optional), then click Start attempt and clear the targets to verify settle_invoice and WebCrypto SHA-256 preimage proof.'}
+            </div>
+          )}
 
           <div className="controls">
             {creatorView && (

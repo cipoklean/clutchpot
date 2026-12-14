@@ -22,14 +22,14 @@ function CopyBtn({ text }: { text: string }) {
   );
 }
 
-export default function ReceiptModal({ pledgeId, token, onClose }: { pledgeId: string; token: string; onClose: () => void }) {
+export default function ReceiptModal({ pledgeId, token, onClose, refreshKey }: { pledgeId: string; token: string; onClose: () => void; refreshKey?: string }) {
   const [r, setR] = useState<PledgeReceipt | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [verified, setVerified] = useState<boolean | null>(null);
 
   useEffect(() => {
     api.receipt(pledgeId, token).then(setR).catch(e => setErr(String(e?.message ?? e)));
-  }, [pledgeId, token]);
+  }, [pledgeId, token, refreshKey]);
 
   // Browser WebCrypto proof: SHA-256(preimage) === payment_hash
   useEffect(() => {
@@ -64,7 +64,11 @@ export default function ReceiptModal({ pledgeId, token, onClose }: { pledgeId: s
               {r.paymentHash && <><dt>payment_hash</dt><dd className="receipt__copyrow"><span className="receipt__val">{r.paymentHash}</span><CopyBtn text={r.paymentHash} /></dd></>}
               {r.invoice && <><dt>Invoice string</dt><dd className="receipt__copyrow"><span className="receipt__val">{r.invoice}</span><CopyBtn text={r.invoice} /></dd></>}
               {r.tlvHex && <><dt>custom_records</dt><dd>{r.tlvHex}</dd></>}
-              {r.settlementMs != null && <><dt>Settled in</dt><dd>{r.settlementMs} ms</dd></>}
+              {r.settlementMs != null && <><dt>{
+                r.status === 'paid' ? 'Settled in'
+                : r.status === 'released' ? 'Released in'
+                : 'Hold confirmed in'
+              }</dt><dd>{r.settlementMs} ms</dd></>}
             </dl>
             {r.status === 'paid' && r.paymentPreimage ? (
               <div className="preimage-note preimage-note--ok">

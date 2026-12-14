@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useChallengeStream, useNow, challengeClockSec } from '../lib/live';
-import { isWonStatus, type Pledge } from '../lib/api';
+import { challengeResolutionDisplay, isFinishedStatus, type Pledge } from '../lib/api';
 
 export default function OverlayPage({ id }: { id: string }) {
   const { challenge } = useChallengeStream(id);
@@ -35,8 +35,14 @@ export default function OverlayPage({ id }: { id: string }) {
     .filter(p => ['held', 'settling'].includes(p.status))
     .reduce((s, p) => s + p.amountCkb, 0), [challenge?.pledges]);
 
-  const outcome = isWonStatus(challenge?.status) ? 'SETTLED'
-    : (challenge?.status === 'failed' || challenge?.status === 'cancelled') ? 'HOLDS RELEASED' : null;
+  const res = challengeResolutionDisplay(challenge);
+  const outcome = res.overlayBanner;
+  const finished = isFinishedStatus(challenge?.status);
+  const potText = finished
+    ? (res.bannerKind === 'win' ? `${challenge?.potCkb ?? held} CKB paid`
+      : res.bannerKind === 'fail' ? `${challenge?.potCkb ?? held} CKB released`
+      : `${held} CKB held`)
+    : `${held} CKB held`;
 
   return (
     <>
@@ -45,7 +51,7 @@ export default function OverlayPage({ id }: { id: string }) {
         <span className="bar"><i style={{ width: `${frac * 100}%` }} /></span>
         <span className="t">{score}{goal ? `/${goal}` : ''}</span>
         {remaining != null && <span className="t">{Math.max(0, remaining).toFixed(1)}s</span>}
-        <span className="pot">{held} CKB held</span>
+        <span className="pot">{potText}</span>
       </div>
       {toast && (
         <div className="obs-toast">
@@ -53,7 +59,11 @@ export default function OverlayPage({ id }: { id: string }) {
           <span><b>{toast.handle}</b> · {toast.amountCkb} CKB{toast.dare ? ` · “${toast.dare}”` : ''}</span>
         </div>
       )}
-      {outcome && <div className={`obs-banner ${outcome === 'SETTLED' ? 'obs-banner--win' : 'obs-banner--fail'}`}>{outcome}</div>}
+      {outcome && (
+        <div className={`obs-banner ${res.bannerKind === 'win' ? 'obs-banner--win' : res.bannerKind === 'fail' ? 'obs-banner--fail' : 'obs-banner--pending'}`}>
+          {outcome}
+        </div>
+      )}
     </>
   );
 }

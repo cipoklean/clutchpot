@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { api, type Challenge, type DryRunResult } from '../lib/api';
+import { api, challengeResolutionDisplay, type Challenge, type DryRunResult } from '../lib/api';
 import { StatusChip } from './StatusChip';
 import ReceiptModal from './ReceiptModal';
 import { receiptToken } from '../lib/live';
@@ -13,23 +13,19 @@ function dareBytes(dare: string): number {
 }
 
 export function potLabel(c: Challenge | null): { text: string; cls: string; note: string } {
-  if (!c) return { text: '0 CKB', cls: '', note: 'Waiting for the round' };
-  const st = c.status;
-  if (st === 'won') return { text: `${c.potCkb ?? 0} CKB`, cls: 'pot__value--paid', note: 'Settled to creator' };
-  if (st === 'failed' || st === 'cancelled') return { text: `${c.potCkb ?? 0} CKB`, cls: 'pot__value--rel', note: 'Holds released' };
-  return { text: `${c.potCkb ?? 0} CKB`, cls: 'pot__value--held', note: 'Held · not yet paid' };
+  const res = challengeResolutionDisplay(c);
+  const cls =
+    res.bannerKind === 'win' ? 'pot__value--paid'
+    : res.bannerKind === 'fail' ? 'pot__value--rel'
+    : res.bannerKind ? 'pot__value--held'
+    : c ? 'pot__value--held' : '';
+  return { text: `${c?.potCkb ?? 0} CKB`, cls, note: res.potNote };
 }
 
 export function settlementProgress(c: Challenge | null): string | null {
-  if (!c || (c.status !== 'won' && c.status !== 'failed' && c.status !== 'cancelled')) return null;
-  const total = c.pot?.totalPledgeCount ?? c.pledges?.length ?? 0;
-  if (!total) return 'No pledges to resolve';
-  if (c.status === 'won') {
-    const paid = c.pot?.paidCount ?? (c.pledges ?? []).filter(p => p.status === 'paid').length;
-    return `${paid} of ${total} invoices paid`;
-  }
-  const rel = c.pot?.releasedCount ?? (c.pledges ?? []).filter(p => p.status === 'released').length;
-  return `${rel} of ${total} holds released`;
+  const res = challengeResolutionDisplay(c);
+  if (!res.bannerKind) return null;
+  return res.potNote;
 }
 
 export default function PledgeRail({ challenge, canPledge }: { challenge: Challenge | null; canPledge: boolean }) {
@@ -84,17 +80,13 @@ export default function PledgeRail({ challenge, canPledge }: { challenge: Challe
   return (
     <>
       <div className="panel-card pot">
-        <div className="pot__label">{
-          challenge?.status === 'won' ? 'Settled pot'
-          : (challenge?.status === 'failed' || challenge?.status === 'cancelled') ? 'Released pot'
-          : 'Held pot'
-        }</div>
+        <div className="pot__label">{challengeResolutionDisplay(challenge).potTitle}</div>
         <div className={`pot__value ${pot.cls}`}>{pot.text}</div>
         <div className="pot__note">{progress ?? pot.note}</div>
       </div>
 
       {canPledge && challenge && (
-        <div className="panel-card composer">
+        <div className="panel-card composer" id="pledge-composer">
           <h3>Pledge a dare</h3>
           <div className="pills" role="group" aria-label="Amount in CKB">
             {AMOUNTS.map(a => (
@@ -153,9 +145,17 @@ export default function PledgeRail({ challenge, canPledge }: { challenge: Challe
         })}
       </div>
 
-      {receiptFor && receiptToken(receiptFor) && (
-        <ReceiptModal pledgeId={receiptFor} token={receiptToken(receiptFor)!} onClose={() => setReceiptFor(null)} />
-      )}
+      {receiptFor && receiptToken(receiptFor) && (() => {
+        const activePledge = pledges.find(p => p.id === receiptFor);
+        return (
+          <ReceiptModal
+            pledgeId={receiptFor}
+            token={receiptToken(receiptFor)!}
+            onClose={() => setReceiptFor(null)}
+            refreshKey={activePledge ? `${activePledge.status}:${activePledge.invoiceStatus}:${activePledge.paymentStatus}:${activePledge.updatedAt ?? ''}` : ''}
+          />
+        );
+      })()}
     </>
   );
 }

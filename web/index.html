@@ -65,6 +65,7 @@
   .cp-tag--paid { background: #e2f6ec; color: #0e6b45; }
   .cp-tag--rel { background: #f1f1f1; color: #61616b; }
   .cp-tag--live { background: #e4ebfe; color: #1a4be0; }
+  .cp-tag--preview { background: transparent; color: #6b6b6b; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .14); }
   .cp-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
   .cp-num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .d-note__line { display: flex; align-items: center; gap: 10px; padding: 7px 0; font-size: 13px; color: #3d4247; border-top: 1px solid rgb(0 0 0 / .06); }
@@ -143,7 +144,7 @@
     #faq { --hm: 2; } #faq .panel { --p-h: 700px; }
     #faq .cp-receipt { font-size: 15px; padding: 18px 0; }
     #faq .cp-receipt .ln { padding: 15px 0; }
-    #faq .cp-receipt .held-note { padding: 12px 10px; }
+    #faq .cp-receipt .held-note { padding: 12px 0; }
   }
   #modes { --hm: 2; }
 
@@ -234,6 +235,7 @@
               <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
               <span class="ui-win__crumb">Clutch Pot <i>/</i> <b>Pledges</b></span>
               <span class="ui-spacer"></span>
+              <span class="cp-tag cp-tag--preview">Illustrative preview</span>
             </div>
             <div class="ui-win__body">
               <nav class="ui-win__side" aria-hidden="true">
@@ -265,7 +267,7 @@
         <div class="ly-piece ly-piece--note" aria-hidden="true" data-ly-steps="700">
           <div class="d-card__row"><h5>Invoice fibt1…9f3k</h5><span class="cp-tag cp-tag--paid" data-step data-step-at="4">Paid</span></div>
           <div class="d-note__line" data-step><i class="warn">!</i><span><b>25 CKB</b> held, not yet paid</span></div>
-          <div class="d-note__line" data-step><i>✓</i><span>Verifier passed, <b>14 of 15</b></span></div>
+          <div class="d-note__line" data-step><i>✓</i><span>Verifier passed, <b>15 of 15</b></span></div>
           <div class="d-note__line" data-step><i>✓</i><span>Settled in <b>842 ms</b></span></div>
         </div>
       </div>
@@ -316,6 +318,7 @@
           <div class="cp-arena" aria-hidden="true" data-visual>
             <div class="cp-arena__top">
               <span class="cp-arena__title">Aim Rush · round 7</span>
+              <span class="cp-tag cp-tag--preview">Illustrative preview</span>
               <span class="cp-tag cp-tag--live"><span class="cp-dot"></span>45 s</span>
               <div class="cp-arena__score"><span>Score</span><b>11 / 15</b><span class="cp-hide-sm">Combo</span><b class="cp-hide-sm">×4</b></div>
             </div>

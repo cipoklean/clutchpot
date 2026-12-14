@@ -45,7 +45,7 @@ export default function AimRushCanvas({ targets, interactive, onHit, combo, runn
     prevIds.current = now;
   }, [targets]);
 
-  const burst = useCallback((x: number, y: number, bonus: boolean) => {
+  const burst = useCallback((x: number, y: number, bonus: boolean, points = 1) => {
     const c = bonus ? '#ffd97a' : '#f5b942';
     for (let i = 0; i < (bonus ? 26 : 16); i++) {
       const a = Math.random() * Math.PI * 2;
@@ -53,7 +53,7 @@ export default function AimRushCanvas({ targets, interactive, onHit, combo, runn
       parts.current.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0, max: 28 + Math.random() * 20, color: c, r: 1.4 + Math.random() * 2.2 });
     }
     const n = comboRef.current;
-    floats.current.push({ x, y: y - 8, text: bonus ? 'CLUTCH +2' : (n >= 2 ? `COMBO ×${n}` : '+1'), life: 0, max: 55, color: bonus ? '#ffd97a' : '#fff' });
+    floats.current.push({ x, y: y - 8, text: bonus ? `CLUTCH +${points}` : (n >= 2 ? `COMBO ×${n}` : `+${points}`), life: 0, max: 55, color: bonus ? '#ffd97a' : '#fff' });
   }, []);
 
   const draw = useCallback(() => {
@@ -211,7 +211,7 @@ export default function AimRushCanvas({ targets, interactive, onHit, combo, runn
     }
     if (best) {
       const clutch = best.kind === 'clutch';
-      burst(best.x * cv.width, best.y * cv.height, clutch);
+      burst(best.x * cv.width, best.y * cv.height, clutch, best.points ?? 1);
       if (clutch) sfx.clutch(); else sfx.hit();
       onHit(best.id, normX, normY);
     } else {
