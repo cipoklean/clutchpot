@@ -1,0 +1,23 @@
+{
+  "name": "clutch-pot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Clutch Pot — Live challenge pots powered by Nervos Fiber Network Hold Invoices",
+  "scripts": {
+    "dev:server": "pnpm --dir server run dev",
+    "dev:web": "pnpm --dir web run dev",
+    "build": "pnpm --dir server run build && pnpm --dir web run build",
+    "build:server": "pnpm --dir server run build",
+    "build:web": "pnpm --dir web run build",
+    "typecheck": "pnpm --dir server run typecheck && pnpm --dir web run typecheck",
+    "test": "pnpm --dir server run test",
+    "start": "pnpm --dir server run start",
+    "fiber:setup": "node fiber/scripts/setup-nodes.mjs",
+    "fiber:start": "node fiber/scripts/start-nodes.mjs",
+    "fiber:open-channel": "node fiber/scripts/open-channel.mjs --wait",
+    "fiber:verify": "node fiber/scripts/verify-hold.mjs"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}

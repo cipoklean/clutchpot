@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en" data-type="software" data-radius="sharp" data-ground="sky" data-buttons="solid" data-motion>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Clutch Pot: conditional bounties for livestreamers</title>
+<meta name="description" content="Clutch Pot lets viewers lock CKB into hold invoices on Nervos CKB Fiber Testnet, paid to the streamer only when the challenge verifies.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Clutch Pot: conditional bounties for livestreamers">
+<meta property="og:description" content="Viewers pledge CKB into hold invoices; the streamer is paid only when the challenge verifies.">
+<meta property="og:image" content="share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#ffffff">
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400..700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/system.css">
+<link rel="stylesheet" href="/assets/ui/cards.css">
+<link rel="stylesheet" href="/assets/motion/motion.css">
+<link rel="stylesheet" href="/assets/backgrounds/backgrounds.css">
+<link rel="stylesheet" href="/assets/layout/layout.css">
+<link rel="stylesheet" href="/assets/icons/icon.css">
+<style>
+:root {
+  --p-bg: #ffffff; --p-surface: #f4f4f4; --p-ink: #111111; --p-muted: #6b6b6b;
+  --p-accent: #1a4be0; --p-accent-ink: #ffffff; --p-action: #1a4be0; --p-action-ink: #ffffff;
+  --p-inv-bg: #111111; --p-inv-surface: #1e1e1e; --p-inv-ink: #ffffff; --p-inv-muted: #9a9a9a;
+  --p-inv-accent: #ffffff; --p-inv-accent-ink: #111111; --p-inv-action: #ffffff; --p-inv-action-ink: #111111;
+  --font-display: "Familjen Grotesk", system-ui, sans-serif;
+  --font-text: "Familjen Grotesk", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --display-weight: 400;
+  --display-tracking: -0.03em;
+  --display-tracking-xl: -0.04em;
+}
+</style>
+<link rel="stylesheet" href="/assets/ui/base.css">
+<link rel="stylesheet" href="/assets/ui/window/fragment.css">
+<link rel="stylesheet" href="/assets/ui/terminal-run/fragment.css">
+<link rel="stylesheet" href="/assets/ui/checklist/fragment.css">
+<link rel="stylesheet" href="/assets/diagrams/diagram.css">
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script src="/assets/backgrounds/backgrounds.js"></script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="/assets/moments/moments.js">
+<link rel="modulepreload" href="/assets/moments/lib.js">
+<link rel="modulepreload" href="/assets/moments/word-highlight/moment.js">
+<style>
+  /* the lit sky ground of the hero art frame, one soft light */
+  .hero__art { background:
+    radial-gradient(70% 60% at 18% 12%, color-mix(in oklab, var(--ground-surface) 80%, white), transparent 70%),
+    radial-gradient(60% 50% at 90% 100%, color-mix(in oklab, var(--ground-bg) 80%, var(--ground-accent)), transparent 70%),
+    var(--ground-bg); }
+  .hero__art > .ly-piece--note { left: var(--s-6); bottom: var(--s-6); width: 300px; z-index: 2; }
+  .hero__proof { font-size: var(--t-small); color: var(--muted); }
+  /* the cut falls in the window's empty margin, not on its rows or chips */
+  .ly-piece--main .ui-win__main { padding-right: var(--ly-cut-room); }
+
+  /* Clutch Pot UI inside kit windows */
+  .cp-tag { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 6px; font: 500 11px/1 var(--font-text); white-space: nowrap; }
+  .cp-tag--held { background: #fdf3dd; color: #8a5b00; }
+  .cp-tag--paid { background: #e2f6ec; color: #0e6b45; }
+  .cp-tag--rel { background: #f1f1f1; color: #61616b; }
+  .cp-tag--live { background: #e4ebfe; color: #1a4be0; }
+  .cp-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+  .cp-num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .d-note__line { display: flex; align-items: center; gap: 10px; padding: 7px 0; font-size: 13px; color: #3d4247; border-top: 1px solid rgb(0 0 0 / .06); }
+  .d-note__line:first-of-type { border-top: 0; }
+  .d-note__line i { width: 18px; height: 18px; border-radius: 50%; flex: none; display: grid; place-items: center; background: #e7f4ec; color: #17673f; font-style: normal; font-size: 13px; font-weight: 700; }
+  .d-note__line i.warn { background: #fdf0dc; color: #8a5300; }
+  .d-note__line b { font-weight: 500; color: #16181a; }
+  .d-card__row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+  .d-card__row h5 { margin: 0; font: 500 15px/1.3 var(--font-text); color: #16181a; }
+  .ly-piece--note { background: #fff; border-radius: 12px; box-shadow: 0 0 0 1px rgb(0 0 0 / .07), 0 18px 44px -18px rgb(0 0 0 / .4); padding: 14px 16px; }
+
+  /* app-frame: the broadcast window across the wrap (recipe: sections-library.md app-frame) */
+  .app.ui { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); margin-top: var(--s-7); background: var(--u-bg); border: 1px solid var(--u-border); border-radius: var(--u-r); box-shadow: var(--u-shadow); }
+  .app > .app__pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+  .app > .app__pane + .app__pane { border-left: 1px solid var(--u-line); }
+  .app > .app__pane > .ui-panel { width: 100%; border: 0; border-radius: 0; box-shadow: none; }
+  .app > .app__pane::after { content: ""; position: absolute; inset: auto 0 0 0; height: 64px; background: linear-gradient(transparent, var(--u-bg)); pointer-events: none; }
+  @media (min-width: 1024px) and (max-width: 1279px) { .app.ui { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); } }
+  @media (max-width: 1023px) {
+    .app.ui { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    .app > .app__pane--list { max-height: 252px; }
+    .app > .app__pane--list::after { display: none; }
+    .app .ui-win__side { display: none; }
+    .app .ui-win__body { grid-template-columns: minmax(0, 1fr); }
+    .app > .app__pane + .app__pane { border-left: 0; border-top: 1px solid var(--u-line); }
+    .app .ui-win__rows .ui-win__row:nth-of-type(n+5) { display: none; }
+  }
+  @media (max-width: 639px) {
+    .app.ui { grid-template-rows: minmax(0, 1fr); }
+    .app > .app__pane--list { display: none; }
+    .app > .app__pane + .app__pane { border-top: 0; }
+  }
+
+  /* the arena pane drawn in the kit's own UI tokens */
+  .cp-arena { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; font: 400 13px/1.45 var(--font-text); color: var(--u-ink, #16181a); }
+  .cp-arena__top { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--u-line, #e7e7e9); }
+  .cp-arena__title { font-weight: 500; font-size: 14px; }
+  .cp-arena__score { margin-left: auto; display: flex; gap: 14px; align-items: baseline; }
+  .cp-arena__score b { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: 500; font-size: 15px; }
+  .cp-arena__score span { color: var(--u-muted, #6b6b6b); font-size: 12px; }
+  .cp-arena__mid { display: grid; grid-template-columns: minmax(0, 8fr) minmax(0, 5fr); min-height: 0; }
+  .cp-field { position: relative; margin: 16px; border-radius: 10px; background:
+      radial-gradient(80% 80% at 30% 20%, #20242e, #14161d 70%);
+    overflow: hidden; min-height: 180px; }
+  .cp-field::before { content: ""; position: absolute; inset: 0; opacity: .5;
+    background-image: linear-gradient(rgb(255 255 255 / .045) 1px, transparent 1px), linear-gradient(90deg, rgb(255 255 255 / .045) 1px, transparent 1px);
+    background-size: 28px 28px; }
+  .cp-tg { position: absolute; border-radius: 50%; border: 1.5px solid #f5b942; box-shadow: 0 0 0 4px rgb(245 185 66 / .14); background: radial-gradient(circle at 50% 50%, #f5b942 0 22%, rgb(245 185 66 / .16) 23% 100%); }
+  .cp-tg--clutch { border-color: #ffd97a; box-shadow: 0 0 0 5px rgb(255 217 122 / .2); }
+  .cp-rail { border-left: 1px solid var(--u-line, #e7e7e9); display: flex; flex-direction: column; min-height: 0; }
+  .cp-rail__pot { padding: 12px 16px 8px; border-bottom: 1px solid var(--u-line, #e7e7e9); }
+  .cp-rail__pot small { display: block; font-size: 11px; letter-spacing: .02em; color: var(--u-muted, #6b6b6b); }
+  .cp-rail__pot b { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: 500; font-size: 22px; color: #8a5b00; }
+  .cp-feed { flex: 1; min-height: 0; }
+  .cp-dare { display: flex; gap: 8px; align-items: baseline; padding: 7px 16px; border-top: 1px solid rgb(0 0 0 / .05); font-size: 12.5px; }
+  .cp-dare:first-child { border-top: 0; }
+  .cp-dare b { font-weight: 500; white-space: nowrap; }
+  .cp-dare span { color: var(--u-muted, #6b6b6b); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .cp-arena__foot { display: flex; gap: 8px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--u-line, #e7e7e9); }
+  @media (max-width: 1279px) { .cp-arena__mid { grid-template-columns: minmax(0, 1fr); } .cp-rail { border-left: 0; border-top: 1px solid var(--u-line, #e7e7e9); } .cp-field { min-height: 150px; } }
+  @media (max-width: 1023px) { .cp-feed .cp-dare:nth-of-type(n+4) { display: none; } }
+  @media (max-width: 639px) { .cp-arena__score span.cp-hide-sm, .cp-arena__score b.cp-hide-sm { display: none; } .cp-field { min-height: 160px; } }
+
+  /* feature card panels */
+  #modes .panel { --p-h: 320px; }
+  @media (max-width: 639px) { #modes .panel { --p-h: 148px; } }
+  @media (min-width: 640px) and (max-width: 1023px) { #modes { --h: 2; } #modes .panel { --p-h: clamp(400px, 56vh, 680px); } }
+  @media (min-width: 1024px) and (max-width: 1279px) { #modes { --h: 2; } #modes .panel { --p-h: 200px; } }
+  #flow .panel { --p-h: clamp(430px, 65vh, 600px); }
+  @media (min-width: 640px) and (max-width: 1023px) { #flow .panel { --p-h: 560px; } }
+  #flow .dg { height: var(--p-h); }
+  @media (max-width: 639px) { #flow .panel { --p-h: 300px; } }
+  #faq .panel { --p-h: 170px; position: relative; }
+  #faq .cp-receipt { justify-content: space-between; }
+  @media (max-width: 639px) {
+    #faq { --hm: 2; } #faq .panel { --p-h: 700px; }
+    #faq .cp-receipt { font-size: 15px; padding: 18px 0; }
+    #faq .cp-receipt .ln { padding: 15px 0; }
+    #faq .cp-receipt .held-note { padding: 12px 10px; }
+  }
+  #modes { --hm: 2; }
+
+  /* the mini arena fragment inside the Aim Rush card */
+  .cp-mini { position: absolute; inset: 28px 28px 0; border-radius: 10px 10px 0 0; background: radial-gradient(80% 80% at 30% 20%, #20242e, #14161d 72%); overflow: hidden; }
+  .cp-mini::before { content: ""; position: absolute; inset: 0; opacity: .55;
+    background-image: linear-gradient(rgb(255 255 255 / .05) 1px, transparent 1px), linear-gradient(90deg, rgb(255 255 255 / .05) 1px, transparent 1px);
+    background-size: 24px 24px; }
+  @media (max-width: 639px) { .cp-mini { inset: 16px 16px 0; } }
+
+  /* the overlay HUD inside the overlay card */
+  .cp-obs { position: absolute; inset: 28px 28px 0; border-radius: 10px 10px 0 0; background:
+      repeating-conic-gradient(#23262e 0% 25%, #191c22 0% 50%) 0 0 / 22px 22px; overflow: hidden; }
+  .cp-obs__pill { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-radius: 999px; background: rgb(12 13 16 / .92); box-shadow: 0 0 0 1px rgb(255 255 255 / .08); color: #fff; font-size: 12px; white-space: nowrap; }
+  .cp-obs__pill b { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: 500; }
+  .cp-obs__bar { width: 84px; height: 4px; border-radius: 2px; background: rgb(255 255 255 / .16); overflow: hidden; }
+  .cp-obs__bar i { display: block; height: 100%; width: 78%; background: #f5b942; border-radius: 2px; }
+  .cp-obs__toast { position: absolute; right: 16px; bottom: 16px; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 8px; background: rgb(12 13 16 / .92); box-shadow: 0 0 0 1px rgb(255 255 255 / .08); color: #fff; font-size: 11.5px; }
+  @media (max-width: 639px) { .cp-obs { inset: 16px 16px 0; } .cp-obs__pill { gap: 8px; padding: 7px 10px; font-size: 10.5px; } .cp-obs__bar { width: 48px; } .cp-obs__toast { font-size: 10.5px; } }
+
+  /* the receipt mock beside the FAQ text */
+  .cp-receipt { position: absolute; inset: 0; display: flex; flex-direction: column; padding: 14px 0; font: 400 13px/1.5 var(--font-text); color: #3d4247; }
+  .cp-receipt .ln { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 7px 0; border-top: 1px solid rgb(0 0 0 / .06); }
+  .cp-receipt .ln b { font-weight: 500; color: #16181a; }
+  .cp-receipt .ln span:last-child { font-family: var(--font-mono); font-size: 12px; text-align: right; }
+  .cp-receipt .held-note { padding: 8px 0; border-radius: 6px; background: #fdf3dd; color: #8a5b00; font-size: 12.5px; }
+
+  /* the moment's statement is body-sized inside the section */
+  #held .mo-wh__text { max-width: 56ch; color: var(--ink); }
+  .ui-win__st.is-done { color: #4c4c52; }
+  @media (max-width: 639px) {
+    #arena { --padt: 240px; }
+    .closing__links .footer__col { grid-column: auto / span 4; }
+    .closing__links .stack-4 { grid-column: 1 / -1; }
+    footer.closing { --padt: 84px; }
+    .cp-feed .cp-dare:nth-of-type(n+3) { display: none; }
+    .cp-field { min-height: 140px; }
+  }
+  @media (max-width: 1023px) {
+    .cp-obs__pill { gap: 7px; padding: 7px 10px; font-size: 10.5px; }
+    .cp-obs__bar { width: 40px; }
+  }
+  /* the dealt word close: Familjen's ascenders need the taller line box */
+  .close__word { line-height: 1.04; }
+</style>
+</head>
+<body>
+<!-- type: software
+     deal: hero collage, nav nav-centre, close close-word, footer footer-columns, rhythm space, buttons solid, mark wordmark,
+     palette white-link-blue, type familjen, radius sharp, ground sky in the hero art frame
+     moments: letters-assemble in its own statement section (#held)
+     hero entrance: the name arrives first, then what to do; hero card loop: the settlement card replays its steps
+     hover: every link answers; loops: the hero card and the diagram pulse on pointer -->
+
+<header class="nav nav--centre">
+  <div class="wrap nav__bar">
+    <a class="skip-link" href="#top">Skip to content</a>
+    <a class="nav__logo" href="#top">Clutch Pot</a>
+    <nav class="nav__links" aria-label="Main">
+      <div class="nav__item"><a class="nav__link" href="#arena">Arena</a></div>
+      <div class="nav__item"><a class="nav__link" href="#flow">Flow</a></div>
+      <div class="nav__item"><a class="nav__link" href="#modes">Modes</a></div>
+      <div class="nav__item"><a class="nav__link" href="#faq">Questions</a></div>
+    </nav>
+    <div class="nav__actions">
+      <a class="nav__link" href="app.html#/studio">Open studio</a>
+      <a class="btn btn--primary" href="app.html#/demo">Try live demo</a>
+    </div>
+    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero hero--collage" data-enter aria-labelledby="hero-h">
+    <div class="wrap"><div class="hero-text grid hero__grid">
+      <div class="hero__text span-5">
+        <h1 id="hero-h">Conditional bounties for livestreamers</h1>
+        <p class="hero__lead">Viewers lock CKB into a hold invoice with a dare attached. Clutch Pot pays the pot to the streamer only when the challenge verifies.</p>
+        <div class="btn-row"><a class="btn btn--primary" href="app.html#/demo">Try live demo</a><a class="btn btn--secondary" href="#flow">See the hold flow</a></div>
+        <p class="hero__proof">Runs on Nervos CKB Fiber v0.10.1 hold invoices, on Testnet.</p>
+      </div>
+      <div class="hero__art span-6 start-7" role="img" aria-label="Clutch Pot's pledge rail: viewer dares held in invoices, one marked paid">
+        <div class="ly-piece ly-piece--main" aria-hidden="true">
+          <div class="ui ui-panel ui-win" data-ui="window" data-ui-still data-open="Held" data-work="Settling" data-done="Paid">
+            <div class="ui-win__bar">
+              <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="ui-win__crumb">Clutch Pot <i>/</i> <b>Pledges</b></span>
+              <span class="ui-spacer"></span>
+            </div>
+            <div class="ui-win__body">
+              <nav class="ui-win__side" aria-hidden="true">
+                <span class="ui-win__nav is-on"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2"/></svg>Arena<em>7</em></span>
+                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M2.5 9h3l1 1.5h3l1-1.5h3"/><path d="M2.5 9 4 3.5h8L13.5 9v3.5h-11z"/></svg>Pledges<em>12</em></span>
+                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="6" r="2.5"/><path d="M3.5 13.5c.6-2.3 2.4-3.5 4.5-3.5s3.9 1.2 4.5 3.5"/></svg>Viewers</span>
+                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/><path d="M6 6h4v4H6z"/></svg>Overlay</span>
+                <span class="ui-win__label">Rounds</span>
+                <span class="ui-win__nav"><span class="ui-win__hash">#</span>Aim Rush</span>
+                <span class="ui-win__nav"><span class="ui-win__hash">#</span>Code Sprint</span>
+              </nav>
+              <div class="ui-win__main">
+                <div class="ui-win__cols" aria-hidden="true"><span>Viewer</span><span>Dare</span><span>Status</span><span></span></div>
+                <ul class="ui-win__rows">
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">KM</span><span class="ui-win__who">kestrel_m</span><span class="ui-win__sub">15 targets · 25 CKB</span><span class="ui-win__st" data-st>Held</span><span class="ui-win__age">2m</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">JD</span><span class="ui-win__who">juno_dv</span><span class="ui-win__sub">No misses · 10 CKB</span><span class="ui-win__st" data-st>Held</span><span class="ui-win__age">4m</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">PT</span><span class="ui-win__who">pilot_teo</span><span class="ui-win__sub">Combo 12 · 5 CKB</span><span class="ui-win__st is-done" data-st>Paid</span><span class="ui-win__age">9m</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">AN</span><span class="ui-win__who">anik_9</span><span class="ui-win__sub">Clutch last · 10 CKB</span><span class="ui-win__st" data-st>Held</span><span class="ui-win__age">12m</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="5">RS</span><span class="ui-win__who">rasa_fm</span><span class="ui-win__sub">Under 30 s · 5 CKB</span><span class="ui-win__st" data-st>Held</span><span class="ui-win__age">18m</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">MB</span><span class="ui-win__who">mbro_ok</span><span class="ui-win__sub">Beat round 6 · 25 CKB</span><span class="ui-win__st" data-st>Held</span><span class="ui-win__age">24m</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">TW</span><span class="ui-win__who">twa_es</span><span class="ui-win__sub">First try · 10 CKB</span><span class="ui-win__st" data-st>Held</span><span class="ui-win__age">31m</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">OL</span><span class="ui-win__who">ollie.q</span><span class="ui-win__sub">15 hits · 5 CKB</span><span class="ui-win__st" data-st>Held</span><span class="ui-win__age">40m</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">NM</span><span class="ui-win__who">nami.ro</span><span class="ui-win__sub">Top-3 finish · 10 CKB</span><span class="ui-win__st" data-st>Held</span><span class="ui-win__age">48m</span></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="ly-piece ly-piece--note" aria-hidden="true" data-ly-steps="700">
+          <div class="d-card__row"><h5>Invoice fibt1…9f3k</h5><span class="cp-tag cp-tag--paid" data-step data-step-at="4">Paid</span></div>
+          <div class="d-note__line" data-step><i class="warn">!</i><span><b>25 CKB</b> held, not yet paid</span></div>
+          <div class="d-note__line" data-step><i>✓</i><span>Verifier passed, <b>14 of 15</b></span></div>
+          <div class="d-note__line" data-step><i>✓</i><span>Settled in <b>842 ms</b></span></div>
+        </div>
+      </div>
+    </div></div>
+  </section>
+
+  <section class="section" id="arena" aria-labelledby="arena-h">
+    <div class="wrap">
+      <div class="grid">
+        <div class="section-head span-5">
+          <h2 id="arena-h">The bounty window. <span class="muted">Arena, targets and pledges in one.</span></h2>
+        </div>
+        <p class="span-6 start-7">The streamer plays in the stage on the left; every viewer pledge lands on the rail as its own hold invoice, dare attached, until the verdict settles it.</p>
+      </div>
+      <div class="ui app fill" role="img" aria-label="The Clutch Pot window: rounds on the left, the open Aim Rush round with its arena and pledge rail on the right" data-ui-pause-host>
+        <div class="app__pane app__pane--list">
+          <div class="ui ui-panel ui-win" data-ui="window" data-ui-still data-open="Live" data-work="Voting" data-done="Settled">
+            <div class="ui-win__bar">
+              <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="ui-win__crumb">Clutch Pot <i>/</i> <b>Rounds</b></span>
+              <span class="ui-spacer"></span>
+            </div>
+            <div class="ui-win__body">
+              <nav class="ui-win__side" aria-hidden="true">
+                <span class="ui-win__nav is-on"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2"/></svg>Arena<em>7</em></span>
+                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M2.5 9h3l1 1.5h3l1-1.5h3"/><path d="M2.5 9 4 3.5h8L13.5 9v3.5h-11z"/></svg>Pledges<em>12</em></span>
+                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/><path d="M6 6h4v4H6z"/></svg>Overlay</span>
+                <span class="ui-win__label">Mode</span>
+                <span class="ui-win__nav"><span class="ui-win__hash">#</span>Aim Rush</span>
+                <span class="ui-win__nav"><span class="ui-win__hash">#</span>Quorum</span>
+              </nav>
+              <div class="ui-win__main">
+                <div class="ui-win__cols" aria-hidden="true"><span>Round</span><span>Challenge</span><span>Status</span><span></span></div>
+                <ul class="ui-win__rows">
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">A7</span><span class="ui-win__who">Round 7</span><span class="ui-win__sub">Aim Rush · 15 targets</span><span class="ui-win__st" data-st>Live</span><span class="ui-win__age">now</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="4">Q2</span><span class="ui-win__who">Round 6</span><span class="ui-win__sub">Quorum · boss run</span><span class="ui-win__st is-you" data-st>Voting</span><span class="ui-win__age">1h</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="3">A6</span><span class="ui-win__who">Round 5</span><span class="ui-win__sub">Aim Rush · 12 targets</span><span class="ui-win__st is-done" data-st>Settled</span><span class="ui-win__age">3h</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">C1</span><span class="ui-win__who">Round 4</span><span class="ui-win__sub">Code Sprint · 6 tests</span><span class="ui-win__st is-done" data-st>Settled</span><span class="ui-win__age">5h</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="5">A4</span><span class="ui-win__who">Round 3</span><span class="ui-win__sub">Aim Rush · 10 targets</span><span class="ui-win__st" data-st>Released</span><span class="ui-win__age">8h</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="1">A3</span><span class="ui-win__who">Round 2</span><span class="ui-win__sub">Aim Rush · clutch finish</span><span class="ui-win__st is-done" data-st>Settled</span><span class="ui-win__age">1d</span></li>
+                  <li class="ui-win__row" data-row><span class="ui-avatar" data-tone="2">A1</span><span class="ui-win__who">Round 1</span><span class="ui-win__sub">Aim Rush · 8 targets</span><span class="ui-win__st is-done" data-st>Settled</span><span class="ui-win__age">2d</span></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="app__pane app__pane--open">
+          <div class="cp-arena" aria-hidden="true" data-visual>
+            <div class="cp-arena__top">
+              <span class="cp-arena__title">Aim Rush · round 7</span>
+              <span class="cp-tag cp-tag--live"><span class="cp-dot"></span>45 s</span>
+              <div class="cp-arena__score"><span>Score</span><b>11 / 15</b><span class="cp-hide-sm">Combo</span><b class="cp-hide-sm">×4</b></div>
+            </div>
+            <div class="cp-arena__mid">
+              <div class="cp-field" data-visual>
+                <span class="cp-tg" style="left:12%;top:18%;width:44px;height:44px"></span>
+                <span class="cp-tg" style="left:52%;top:38%;width:36px;height:36px"></span>
+                <span class="cp-tg cp-tg--clutch" style="left:74%;top:14%;width:30px;height:30px"></span>
+                <span class="cp-tg" style="left:30%;top:62%;width:40px;height:40px"></span>
+                <span class="cp-tg" style="left:66%;top:70%;width:28px;height:28px"></span>
+              </div>
+              <div class="cp-rail">
+                <div class="cp-rail__pot"><small>Held pot · not yet paid</small><b>92 CKB</b></div>
+                <div class="cp-feed">
+                  <div class="cp-dare"><b>kestrel_m</b><span>15 targets in 45 s</span><i class="cp-tag cp-tag--held">Held</i></div>
+                  <div class="cp-dare"><b>mbro_ok</b><span>Beat round 6 score</span><i class="cp-tag cp-tag--held">Held</i></div>
+                  <div class="cp-dare"><b>pilot_teo</b><span>Combo 12 or nothing</span><i class="cp-tag cp-tag--paid">Paid</i></div>
+                  <div class="cp-dare"><b>anik_9</b><span>Clutch target last hit</span><i class="cp-tag cp-tag--held">Held</i></div>
+                  <div class="cp-dare"><b>juno_dv</b><span>No misses, pistol only</span><i class="cp-tag cp-tag--held">Held</i></div>
+                </div>
+              </div>
+            </div>
+            <div class="cp-arena__foot">
+              <span class="cp-tag cp-tag--held">Received · Held</span>
+              <span class="cp-tag cp-tag--paid">Paid</span>
+              <span class="cp-tag cp-tag--rel">Released</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" data-moment="word-highlight" id="held" aria-labelledby="held-h">
+    <div class="wrap">
+      <div class="section-head"><h2 id="held-h">Held, not sent.</h2></div>
+      <p class="mo-wh__text">Every pledge is its own Fiber <strong>hold invoice</strong>: the CKB stays locked until the verdict, paid to the streamer on a pass, released back on a fail.</p>
+    </div>
+  </section>
+
+  <section class="section" id="flow" aria-labelledby="flow-h">
+    <div class="wrap">
+      <div class="grid grid--top">
+        <div class="span-5">
+          <div class="section-head"><h2 id="flow-h">The Fiber hold flow. <span class="muted">One invoice per pledge.</span></h2></div>
+          <p>A viewer's dare travels in the invoice's own TLV records. The verifier's result calls <span class="cp-num">settle_invoice</span> or <span class="cp-num">cancel_invoice</span> on it directly.</p>
+          <p><a class="link" href="#faq">Read the protocol questions</a></p>
+        </div>
+        <div class="panel span-6 start-7" role="img" aria-label="A viewer pledge becomes a hold invoice; the verifier settles it paid or releases it">
+          <div class="dg" data-diagram data-ui-loop><script type="application/json">{
+            "layout": "free",
+            "alt": "A viewer's TLV pledge opens a hold invoice marked received; the challenge verifier then settles it paid or cancels it released.",
+            "motion": {"cycle": 3.6},
+            "ground": "grid",
+            "nodes": [
+              {"id":"pledge","label":"Viewer pledge","icon":"ui:user","meta":"TLV dare","at":[0.07,0.5],"atCompact":[0.5,0.08]},
+              {"id":"inv","label":"Hold invoice","icon":"ui:file-text","meta":"Received","at":[0.31,0.5],"atCompact":[0.5,0.32]},
+              {"id":"ver","label":"Verifier","icon":"ui:zap","at":[0.55,0.5],"atCompact":[0.5,0.56]},
+              {"id":"paid","label":"Paid","icon":"ui:check","meta":"842 ms","done":true,"at":[0.84,0.24],"atCompact":[0.26,0.84]},
+              {"id":"rel","label":"Released","icon":"ui:x","at":[0.84,0.76],"atCompact":[0.74,0.84]}
+            ],
+            "edges": [
+              {"from":"pledge","to":"inv"},
+              {"from":"inv","to":"ver"},
+              {"from":"ver","to":"paid","curve":"elbow"},
+              {"from":"ver","to":"rel","curve":"elbow","idle":true},
+              {"from":"rel","to":"pledge","curve":"elbow","idle":true}
+            ]
+          }</script></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section g2" id="modes" aria-labelledby="modes-h">
+    <div class="wrap">
+      <div class="group">
+        <div class="section-head">
+          <h2 id="modes-h">Challenge modes. <span class="muted">Three ways to verify a bounty.</span></h2>
+          <p><a class="link" href="app.html#/studio">Open the studio</a></p>
+        </div>
+        <div class="grid">
+          <article class="card card--row card--open span-6">
+            <h3>Aim Rush: The Bounty Arena</h3>
+            <p>Shrinking targets, server-verified.</p>
+            <div class="panel" role="img" aria-label="The Aim Rush arena with gold targets on a dark field">
+              <div class="cp-mini" data-visual>
+                <span class="cp-tg" style="left:14%;top:16%;width:42px;height:42px"></span>
+                <span class="cp-tg" style="left:56%;top:34%;width:34px;height:34px"></span>
+                <span class="cp-tg cp-tg--clutch" style="left:70%;top:12%;width:28px;height:28px"></span>
+                <span class="cp-tg" style="left:26%;top:58%;width:36px;height:36px"></span>
+                <span class="cp-tg" style="left:78%;top:64%;width:30px;height:30px"></span>
+              </div>
+            </div>
+          </article>
+          <article class="card card--row card--open span-6">
+            <h3>Code Sprint: The Testnet Verifier</h3>
+            <p>Live JavaScript; real tests run it.</p>
+            <div class="panel" role="img" aria-label="A test run passing six of six tests for a Code Sprint solution">
+              <div class="stage"><div class="at-rise fit" style="--fit-max:440px;--ax:max(32px, 50% - 220px);--ay:40px;--ay-sm:24px" data-ui-still>
+                <div class="ui ui-panel ui-term" data-ui="terminal-run">
+                  <div class="ui-term__head">
+                    <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span class="ui-term__title">clutchpot/verifier</span>
+                    <span class="ui-meta">node</span>
+                    <span class="ui-spacer"></span>
+                  </div>
+                  <div class="ui-term__screen" data-term-screen>
+                    <div class="ui-term__track" data-term-track>
+                      <div class="ui-term__ln ui-term__cmd"><span class="ui-term__cwd">~/<span class="ui-term__up">sprint/</span>run</span><span class="ui-term__sig">$</span><span class="ui-term__typed" data-term-cmd>submit --verify</span></div>
+                      <div class="ui-term__ln ui-term__meter" data-term-out data-term-meter><span class="ui-term__bar" style="--p:1"><i></i></span><span class="ui-term__count" data-term-count>6 of 6 tests</span></div>
+                      <div class="ui-term__ln ui-term__gap" data-term-out aria-hidden="true"></div>
+                      <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">Tests</span><span class="ui-term__val">6 passed</span><span class="ui-term__dim">(6)</span></div>
+                      <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">Verdict</span><span class="ui-term__val">passed</span><span class="ui-term__dim">in 410 ms</span></div>
+                      <div class="ui-term__ln ui-term__cmd" data-term-next><span class="ui-term__cwd">~/<span class="ui-term__up">sprint/</span>run</span><span class="ui-term__sig">$</span><span class="ui-term__typed"></span><i class="ui-term__caret" aria-hidden="true"></i></div>
+                    </div>
+                  </div>
+                </div>
+              </div></div>
+            </div>
+          </article>
+        </div>
+      </div>
+      <div class="grid">
+        <article class="card card--row card--open span-6">
+          <h3>Stream Quorum: The Bounty Vote</h3>
+          <p>Any game; 2-of-3 moderators decide.</p>
+          <div class="panel" role="img" aria-label="Two of three moderators have approved the round">
+            <div class="stage"><div class="at-rise fit" style="--fit-max:340px;--ax:max(24px, 50% - 170px);--ay:40px;--ay-sm:24px" data-ui-still>
+              <div class="ui ui-panel ui-checks" data-ui="checklist">
+                <div class="ui-checks__head">
+                  <div class="ui-title">Moderator quorum</div>
+                  <span class="ui-spacer"></span>
+                  <div class="ui-meta" data-checks-count>2 of 3</div>
+                </div>
+                <div class="ui-checks__bar"><i data-checks-bar style="--k:0.66"></i></div>
+                <ul class="ui-checks__list">
+                  <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5 5 9.5 10 3"/></svg></span><span class="ui-check__label">kestrel_m approved</span></li>
+                  <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5 5 9.5 10 3"/></svg></span><span class="ui-check__label">anik_9 approved</span></li>
+                  <li class="ui-check"><span class="ui-check__box"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5 5 9.5 10 3"/></svg></span><span class="ui-check__label">ollie.q watching</span></li>
+                </ul>
+              </div>
+            </div></div>
+          </div>
+        </article>
+        <article class="card card--row card--open span-6">
+          <h3>OBS: The Livestream Overlay</h3>
+          <p>Score, timer, held pot, latest dare.</p>
+          <div class="panel" role="img" aria-label="The broadcast overlay pill over a transparent checkerboard, with a dare toast">
+            <div class="cp-obs" data-visual>
+              <div class="cp-obs__pill"><span>Aim Rush</span><span class="cp-obs__bar"><i></i></span><b>11/15</b><b>0:38</b><b>92 CKB held</b></div>
+              <div class="cp-obs__toast"><span class="cp-tag cp-tag--held">Held</span><span><b>kestrel_m</b> · 25 CKB · “15 targets”</span></div>
+            </div>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="faq" aria-labelledby="faq-h">
+    <div class="wrap">
+      <div class="grid grid--top">
+        <div class="span-5">
+          <div class="section-head"><h2 id="faq-h">Questions about the pot</h2></div>
+          <div class="panel" role="img" aria-label="A paid pledge receipt with its invoice fields">
+            <div class="cp-receipt" data-visual aria-hidden="true">
+                <div class="d-card__row"><h5>Receipt · fibt1…9f3k</h5><span class="cp-tag cp-tag--paid">Paid</span></div>
+                <div class="ln"><span><b>Amount</b></span><span>25 CKB</span></div>
+                <div class="ln"><span><b>payment_hash</b></span><span>0x9f3k…41aa</span></div>
+                <div class="ln"><span><b>Settled</b></span><span>842 ms</span></div>
+                <div class="held-note">payment_preimage withheld while held</div>
+              </div>
+          </div>
+        </div>
+        <div class="faq span-6 start-7">
+          <div class="faq__item"><h3>Is a bounty paid the moment it is pledged?</h3>
+            <p>No. It opens a hold invoice in the Received state: locked until the verdict.</p></div>
+          <div class="faq__item"><h3>What does the verifier do to a Fiber invoice?</h3>
+            <p>A pass settles it to the streamer; a fail or timeout releases it back.</p></div>
+          <div class="faq__item"><h3>How much CKB sits in a Fiber channel?</h3>
+            <p>100 CKB per side on a V2 channel (185 on cWBTC UDT channels).</p></div>
+          <div class="faq__item"><h3>Is the demo live on the Fiber network?</h3>
+            <p>Two <span class="cp-num">fnn v0.10.1</span> nodes on CKB Testnet; an unreachable node is marked simulated.</p></div>
+          <div class="faq__item"><h3>What does a Fiber receipt prove?</h3>
+            <p>Payment hash, invoice and latency; the preimage shows only once paid.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer closing" id="contact" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="closing__cta close--word">
+      <div class="section-head--split">
+        <div><h2 id="close-h">Settle a pot on Testnet</h2><p class="t-lead">A full round: pledge, play, verify, settle.</p></div>
+        <a class="btn btn--primary" href="app.html#/demo">Try live demo<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+      </div>
+      <p class="close__word" aria-hidden="true">Clutch Pot</p>
+    </div>
+    <div class="closing__links">
+      <div class="grid">
+        <div class="span-4 stack-4">
+          <a class="nav__logo" href="#top">Clutch Pot</a>
+          <p class="footer__lede">Conditional bounties for livestreamers.</p>
+        </div>
+        <div class="span-2 footer__col"><h3>Product</h3><ul><li><a href="#arena">Arena</a></li><li><a href="#modes">Modes</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Protocol</h3><ul><li><a href="#flow">Hold flow</a></li><li><a href="#faq">Questions</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>App</h3><ul><li><a href="app.html#/demo">Live demo</a></li><li><a href="app.html#/studio">Studio</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Code</h3><ul><li><a href="https://github.com/cipoklean/clutchpot">GitHub</a></li></ul></div>
+      </div>
+      <div class="footer__legal">
+        <span>&copy; 2026 Clutch Pot</span>
+        <div class="socials"></div>
+      </div>
+    </div>
+  </div>
+</footer>
+
+<script type="module" src="/assets/system.js"></script>
+<script type="module" src="/assets/motion/motion.js"></script>
+<script type="module" src="/assets/layout/layout.js"></script>
+<script type="module" src="/assets/diagrams/mount.js"></script>
+</body>
+</html>

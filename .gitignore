@@ -1,0 +1,41 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+server/dist/
+web/dist/
+*.tsbuildinfo
+
+# Runtime data & SQLite databases
+server/data/
+*.db
+*.db-shm
+*.db-wal
+
+# Fiber runtime data, keys & logs
+fiber/data/
+fiber/logs/
+fiber/bin/
+fiber/*.key
+fiber/*.biscuit
+fiber/.env
+*.pid
+
+# Local design-check & E2E screenshot artifacts
+web/.taste-skill/
+web/shots/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
+pnpm-debug.log*
+coverage/
